@@ -12,5 +12,7 @@ NativePin makeNativeMarker(const OverlayAppState& state, MarkerRef ref);
 std::vector<NativePin> selectNativeMarkers(const OverlayAppState& state, const PlayerTelemetry& tel,
                                            const NativeMapSnapshot& view);
 void projectNativeMarkerHitTargets(OverlayAppState& state);
+MarkerRef pickNativeMarker(const OverlayAppState& state, float x, float y, float radius);
+MarkerRef markerAtMapReticle(const OverlayAppState& state);
 
 } // namespace lmap

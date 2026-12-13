@@ -89,6 +89,7 @@ public:
             }
             m_retryAt.erase(pin.id);
             setBlipSprite(handle, pin.sprite);
+            if (vh::nativeAvailable(ID_BLIP_ADD_MODIFIER)) addBlipModifier(handle, pin.modifier);
             setBlipScale(handle, pin.scale);
             m_live.emplace(pin.id, LivePin{pin, handle});
             changed = true;
@@ -125,6 +126,21 @@ public:
                 g_bridge.waypointStatus.store(lmap::WaypointStatus::Unavailable);
                 return;
             }
+            if (request->preferMapSelection && isWaypointActive()) {
+                const auto pos = getWaypointCoords();
+                if (std::hypot(pos.x - request->x, pos.y - request->y) <= 20.0f) {
+                    g_bridge.waypointStatus.store(lmap::WaypointStatus::Set);
+                    vh::log("Waypoint selected by the game's map");
+                    return;
+                }
+                if (!request->hadWaypoint ||
+                    std::hypot(pos.x - request->previousX, pos.y - request->previousY) > 20.0f) {
+                    g_bridge.waypointStatus.store(lmap::WaypointStatus::MapSelection);
+                    vh::log("Kept the waypoint selected by the game's map");
+                    return;
+                }
+            }
+            vh::log("Setting GPS waypoint at %.1f, %.1f", request->x, request->y);
             setWaypointAtCoord(request->x, request->y, request->z);
             m_target = request;
             m_expires = tick + 60;
@@ -136,12 +152,14 @@ public:
             if (std::hypot(pos.x - m_target->x, pos.y - m_target->y) <= 20.0f) {
                 m_target.reset();
                 g_bridge.waypointStatus.store(lmap::WaypointStatus::Set);
+                vh::log("GPS waypoint verified");
                 return;
             }
         }
         if (tick >= m_expires) {
             m_target.reset();
             g_bridge.waypointStatus.store(lmap::WaypointStatus::Unconfirmed);
+            vh::log("Game did not confirm the GPS waypoint");
         }
     }
 
@@ -163,7 +181,7 @@ void scriptMain() {
     g_bridge.nativePinsAvailable.store(nativePins);
 
     auto dataDir = resolvePluginDataDir(g_module);
-    vh::log("Initializing LeonidaNativeMap v1.1 (native sprites only, base=0x%llX build=%u data=%s)",
+    vh::log("Initializing LeonidaNativeMap v1.2 (native collectible style, base=0x%llX build=%u data=%s)",
             reinterpret_cast<unsigned long long>(g_bridge.gameBase),
             g_bridge.gameVersion,
             dataDir.string().c_str());
@@ -174,6 +192,7 @@ void scriptMain() {
     bool hasFade   = vh::nativeAvailable(ID_IS_SCREEN_FADED_OUT);
     bool hasSpeed  = vh::nativeAvailable(ID_GET_ENTITY_SPEED);
     bool hasInVeh  = vh::nativeAvailable(ID_IS_PED_SITTING_IN_ANY_VEHICLE);
+    const bool readWaypoint = vh::nativeAvailable(ID_IS_WAYPOINT_ACTIVE) && vh::nativeAvailable(ID_GET_WAYPOINT_COORDS);
 
     while (!g_bridge.shutdownRequested.load(std::memory_order_relaxed)) {
         ++ticks;
@@ -193,6 +212,12 @@ void scriptMain() {
         lmap::PlayerTelemetry tel{};
         tel.tickCount = ticks;
         tel.screenFadedOut = hasFade ? (isScreenFadedOut() != FALSE) : false;
+        if (readWaypoint && isWaypointActive()) {
+            const auto pos = getWaypointCoords();
+            tel.waypointActive = std::isfinite(pos.x) && std::isfinite(pos.y);
+            tel.waypointX = pos.x;
+            tel.waypointY = pos.y;
+        }
 
         vh::Ped ped = playerPedId();
         if (ped.valid() && doesEntityExist(ped)) {

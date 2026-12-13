@@ -148,6 +148,7 @@ constexpr uint64_t ID_SET_NEW_WAYPOINT_AT_COORD         = 0x43D5F41AED047FF0ull;
 constexpr uint64_t ID_BLIP_ADD_FOR_COORDS               = 0x09692FFDAAB262ACull;
 constexpr uint64_t ID_SET_BLIP_SPRITE                   = 0xF812ADA38B08B2CDull;
 constexpr uint64_t ID_SET_BLIP_SCALE                    = 0x84D05DA82C78BBE9ull;
+constexpr uint64_t ID_BLIP_ADD_MODIFIER                 = 0x40E921D099D2C9B5ull;
 constexpr uint64_t ID_DOES_BLIP_EXIST                   = 0xBF7F4C4E327D05E8ull;
 constexpr uint64_t ID_REMOVE_BLIP                       = 0xB8555AB50D3C3625ull;
 constexpr uint64_t ID_IS_SCREEN_FADED_OUT               = 0x20D007B80AB8D37Full;
@@ -177,7 +178,8 @@ inline void setWaypointAtCoord(float x, float y, float z) {
 }
 inline int addBlipForCoords(Hash style, Vector3 pos) { return invoke<int>(ID_BLIP_ADD_FOR_COORDS, style, pos); }
 inline bool doesBlipExist(int id) { return invoke<bool>(ID_DOES_BLIP_EXIST, id); }
-inline void setBlipSprite(int id, Hash sprite) { invoke<void>(ID_SET_BLIP_SPRITE, id, sprite, TRUE); }
+inline void setBlipSprite(int id, Hash sprite) { invoke<void>(ID_SET_BLIP_SPRITE, id, sprite, FALSE); }
+inline bool addBlipModifier(int id, Hash modifier) { return invoke<bool>(ID_BLIP_ADD_MODIFIER, id, modifier); }
 inline void setBlipScale(int id, float scale) { invoke<void>(ID_SET_BLIP_SCALE, id, scale); }
 inline void removeBlip(int id) {
     alignas(16) uint64_t handle[2] = {static_cast<uint32_t>(id), 0};

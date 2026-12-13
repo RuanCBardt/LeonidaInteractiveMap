@@ -6,11 +6,13 @@ Esta adaptação funciona no mapa de pausa do GTA VI com ViceHook no Windows. Us
 | --- | --- |
 | Passe o mouse sobre um ícone e pressione **G** | Define o destino no GPS do jogo. Se o ViceHook suspender os scripts durante a pausa, aplica o pedido ao voltar à partida. |
 | Passe o mouse sobre um ícone e pressione **C** | Marca ou desmarca o ponto como coletado e salva o progresso. |
+| Mire em um ícone com o cursor do mapa e pressione **✕** no DualSense, ou **A** no Xbox | Usa **Definir destino** do jogo. Se o mapa deixar o marcador sem destino, o mod aplica o destino ao retomar a partida. |
+| Mire em um ícone e pressione **△** no DualSense, ou **Y** no Xbox | Marca ou desmarca o ponto sob o cursor do mapa. |
 | **H** | Alterna a exibição dos pontos coletados. Quando visíveis, eles usam o estilo cinza do jogo em tamanho reduzido. |
 | **N** | Abre busca, filtros e configurações. Também é possível selecionar um resultado e clicar em **Set GPS Waypoint**. |
 | **O** | Alterna os marcadores do mod. |
 
-Todos os marcadores desta edição são desenhados pelo GTA VI. Cartas, dobrões, revistas, veículos e outras categorias usam símbolos do catálogo do jogo. Categorias sem um símbolo específico usam o símbolo genérico de coletável do GTA VI. O código do mod projeta as coordenadas para localizar o marcador sob o mouse.
+Todos os marcadores desta edição são desenhados pelo GTA VI. Cartas, dobrões, revistas, veículos e outras categorias usam símbolos do catálogo do jogo sobre o estilo nativo de coletável, com lilás para pendentes e cinza para coletados. Categorias sem um símbolo específico usam o símbolo genérico de coletável do GTA VI. O código do mod projeta as coordenadas para localizar o marcador sob o mouse ou sob a mira do controle.
 
 O mod registra até 192 pontos por vez, com prioridade para a região do mapa que estiver em vista ou para a área próxima do jogador. Os pontos também podem aparecer no minimapa. No ViceHook 0.3.3, o jogo suspende a execução dos scripts na pausa. Mudanças de região e de status aparecem nos ícones ao voltar à partida e reabrir o mapa. Se você navegar para uma área distante, feche o mapa por alguns segundos e volte a abri-lo para carregar aquela região. A marcação de coletado é salva assim que você pressiona **C**.
 
@@ -37,7 +39,7 @@ This repository provides **two independent `.asi` editions** that share the exac
 |---|---|---|
 | **How it works / 实现方式** | GTA VI draws the blips using stock sprites. Read-only `MapCam` / `grcViewport` projection matches pointer positions to those blips. | Draws an **independent full-screen interactive map + corner radar minimap** using bundled `4096×4096` Day/Night maps + optional online HD tiles (`z=13..15`) |
 | **Control UI / 控制方式** | Click-through on native map + compact left-side floating Control Menu (`N`) & hover detail card | Full standalone modal map (`N`) with left filter sidebar, detail card, and rotating/North-up corner minimap (`O`) |
-| **Input / 输入兼容** | **Pure Keyboard & Mouse** — intentionally removes all gamepad bindings so controller inputs are never hijacked from GTA VI | **Keyboard/Mouse + Full Gamepad** (Xbox & PlayStation via ViceHook SDL3/XInput: `LB+↓` map, `LB+↑` minimap, sticks, triggers, D-pad snap) |
+| **Input / 输入兼容** | Keyboard and mouse, or the game's map reticle with **Cross/A** for destination and **Triangle/Y** for collection | **Keyboard/Mouse + Full Gamepad** (Xbox & PlayStation via ViceHook SDL3/XInput: `LB+↓` map, `LB+↑` minimap, sticks, triggers, D-pad snap) |
 | **Motion Sync / 平移同步** | Tear-free matrix double-read + waitable DXGI swapchain (`MaxFrameLatency=1`) + live-tunable motion-sync buffer (`[` / `]` ±5ms) | Self-rendered smooth 60–144 FPS canvas |
 | **UI Language / 界面语言** | **English / 简体中文** (auto-detected on first launch + 1-click `EN`/`中文` switch, saved to `.ini`) | **English / 简体中文** (auto-detected on first launch + 1-click `EN`/`中文` switch, saved to `.ini`) |
 | **Build Dependency / 版本依赖** | Native camera offsets target GTA VI Xbox Series build `1.0.2.1` (`1794606036`); falls back gracefully if build differs | **No camera memory offsets needed** — uses only ViceHook natives (player/waypoint coords), more resilient across different builds |

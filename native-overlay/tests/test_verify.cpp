@@ -205,6 +205,10 @@ int main(int argc, char** argv) {
     CHECK(calledNative == 0x09692FFDAAB262ACull && nativeArgs.size() == 3);
     CHECK(nativeArgs[0] == 123 && nativeArgs[1] == (uint64_t{std::bit_cast<uint32_t>(-204.0f)} << 32 |
         std::bit_cast<uint32_t>(105.0f)) && nativeArgs[2] == std::bit_cast<uint32_t>(8.0f));
+    vh::natives::setBlipSprite(123, 456);
+    CHECK(calledNative == 0xF812ADA38B08B2CDull && (nativeArgs == std::vector<uint64_t>{123, 456, 0}));
+    vh::natives::addBlipModifier(123, 0x3B249995);
+    CHECK(calledNative == 0x40E921D099D2C9B5ull && (nativeArgs == std::vector<uint64_t>{123, 0x3B249995}));
     vh::api() = originalApi;
     std::printf("[PASS] GPS waypoint and map blip use their expected ViceHook argument cells\n");
 
@@ -262,7 +266,9 @@ int main(int argc, char** argv) {
     st.hoveredMarker = filteredPin;
     st.data.progress.collected.insert(st.data.getMarker(filteredPin)->progressKey);
     const auto collected = lmap::makeNativeMarker(st, filteredPin);
-    CHECK(collected.sprite == pending.sprite && collected.style != pending.style && collected.scale < pending.scale);
+    CHECK(pending.style == 0xDE4F6F5Cu && pending.modifier == 0x3B249995u);
+    CHECK(collected.sprite == pending.sprite && collected.style == pending.style &&
+          collected.modifier == 0x4BDC0561u && collected.scale < pending.scale);
     st.cfg.hideCollected = true;
     lmap::projectNativeMarkerHitTargets(st);
     CHECK(!st.activeDetailMarker().valid());
@@ -272,6 +278,16 @@ int main(int argc, char** argv) {
     st.cfg.hideCollected = false;
     lmap::projectNativeMarkerHitTargets(st);
     CHECK(std::ranges::any_of(st.visiblePins, [&](const auto& pin) { return pin.ref == filteredPin && pin.collected; }));
+    const auto projected = st.visiblePins;
+    const float midX = st.viewW * 0.5f, midY = st.viewH * 0.5f;
+    st.visiblePins = {{filteredPin, midX + 12, midY + 8, true}};
+    CHECK(lmap::markerAtMapReticle(st) == filteredPin);
+    st.cfg.hideCollected = true;
+    CHECK(!lmap::markerAtMapReticle(st).valid());
+    st.cfg.hideCollected = false;
+    st.visiblePins.front().sx = midX + 70;
+    CHECK(!lmap::markerAtMapReticle(st).valid());
+    st.visiblePins = projected;
     std::printf("[PASS] Native registration budget, stock sprites, collected styles and hit targets\n");
 
     // Test Control Menu across all 3 tabs in BOTH Chinese and English (including language & +/- sync delay buttons)

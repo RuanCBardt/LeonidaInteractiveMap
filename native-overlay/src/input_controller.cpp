@@ -1,4 +1,6 @@
 #include "input_controller.h"
+#include "native_markers.h"
+#include "vicehook_dyn.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -28,21 +30,6 @@ const wchar_t* kQuickSearchTagsEn[5] = {
 };
 }  // namespace
 
-MarkerRef InputController::pickProjectedPinNear(const OverlayAppState& st, float sx, float sy, float radiusDip) const {
-    MarkerRef best{};
-    float bestD2 = radiusDip * radiusDip;
-    for (const auto& pin : st.visiblePins) {
-        float dx = pin.sx - sx;
-        float dy = pin.sy - sy;
-        float d2 = dx * dx + dy * dy;
-        if (d2 < bestD2) {
-            bestD2 = d2;
-            best = pin.ref;
-        }
-    }
-    return best;
-}
-
 void InputController::nudgeSyncDelay(OverlayAppState& st, int steps) {
     if (steps == 0) return;
     st.cfg.syncDelayMs = std::clamp(st.cfg.syncDelayMs + steps * 5, -50, 150);
@@ -56,8 +43,8 @@ void InputController::nudgeSyncDelay(OverlayAppState& st, int steps) {
     st.showToast(buf, 2.4);
 }
 
-void InputController::performQuickCollect(OverlayAppState& st) {
-    MarkerRef target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
+void InputController::performQuickCollect(OverlayAppState& st, MarkerRef target) {
+    if (!target.valid()) target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
     if (!target.valid()) return;
     auto collected = st.data.toggleCollected(target);
     if (!collected) {
@@ -76,16 +63,45 @@ void InputController::performQuickCollect(OverlayAppState& st) {
     st.showToast(msg, 2.2);
 }
 
-void InputController::performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge) {
+void InputController::performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel,
+                                          MarkerRef target, bool preferMapSelection) {
     if (!st.nativeMap.active) return;
-    MarkerRef target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
+    if (!target.valid()) target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
     if (const Marker* m = st.data.getMarker(target)) {
         double wx = 0.0, wy = 0.0;
         st.markerWorldPos(*m, wx, wy);
         if (!std::isfinite(wx) || !std::isfinite(wy)) return;
-        bridge.requestWaypoint({static_cast<float>(wx), static_cast<float>(wy), st.nativeMap.zPlane});
+        bridge.requestWaypoint({static_cast<float>(wx), static_cast<float>(wy), st.nativeMap.zPlane,
+            preferMapSelection, tel.waypointActive, tel.waypointX, tel.waypointY});
+        vh::log("Waypoint selected (%s): %s", preferMapSelection ? "map reticle" : "keyboard", m->progressKey.c_str());
         st.showToast(tr(st, L"Waypoint requested. GPS updates when the game resumes.", L"已请求设置导航点。恢复游戏后 GPS 更新。"));
     }
+}
+
+void InputController::updateMapPad(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, bool foreground) {
+    const bool inMap = foreground && st.nativeMap.active && !st.nativeMap.inInterior &&
+                       st.cfg.overlayEnabled && !st.menuOpen;
+    if (!inMap) {
+        m_padWasInMap = false;
+        m_lastPad = {};
+        return;
+    }
+
+    const MapPadButtons buttons = m_pad.read();
+    if (m_padWasInMap && m_lastPad.connected && buttons.connected) {
+        const bool confirm = buttons.confirm && !m_lastPad.confirm;
+        const bool collect = buttons.collect && !m_lastPad.collect;
+        if (confirm || collect) {
+            const MarkerRef target = markerAtMapReticle(st);
+            if (target.valid()) {
+                if (confirm) performQuickWaypoint(st, bridge, tel, target, true);
+                if (collect) performQuickCollect(st, target);
+            }
+        }
+    }
+    if (buttons.connected && !m_lastPad.connected) vh::log("Controller detected in native map");
+    m_lastPad = buttons;
+    m_padWasInMap = true;
 }
 
 void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, int btnId, int dir) {
@@ -190,7 +206,7 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
             performQuickCollect(st);
             break;
         case BTN_DETAIL_WAYPOINT:
-            performQuickWaypoint(st, bridge);
+            performQuickWaypoint(st, bridge, tel);
             break;
         case BTN_DETAIL_UNPIN:
             st.pinnedMarker = {};
@@ -318,6 +334,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
     }
     switch (bridge.waypointStatus.exchange(WaypointStatus::None)) {
         case WaypointStatus::Set:
+        case WaypointStatus::MapSelection:
             st.showToast(tr(st, L"GPS waypoint set", L"GPS 导航点已设置"));
             break;
         case WaypointStatus::Unavailable:
@@ -342,6 +359,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
     DWORD fgPid = 0;
     GetWindowThreadProcessId(GetForegroundWindow(), &fgPid);
     bool ourProcFg = (fgPid == GetCurrentProcessId());
+    updateMapPad(st, bridge, tel, ourProcFg);
 
     // 2. Track live OS mouse hover over GTA VI's native world map EVEN WHILE CLICK-THROUGH!
     if (ourProcFg && st.nativeMap.active && st.cfg.overlayEnabled && !st.menuOpen && gameHwnd) {
@@ -350,7 +368,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
             st.mouseX = static_cast<float>(pt.x) * (96.0f / dpi);
             st.mouseY = static_cast<float>(pt.y) * (96.0f / dpi);
         }
-        MarkerRef picked = pickProjectedPinNear(st, st.mouseX, st.mouseY, 20.0f);
+        MarkerRef picked = pickNativeMarker(st, st.mouseX, st.mouseY, 20.0f);
         if (picked != st.hoveredMarker) {
             st.hoveredMarker = picked;
             st.detailScroll = 0.0f;
@@ -377,7 +395,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
             performQuickCollect(st);
         }
         if (keyEdge(st.cfg.quickWaypointKey, m_prevWaypointKey) && st.nativeMap.active && st.cfg.overlayEnabled) {
-            performQuickWaypoint(st, bridge);
+            performQuickWaypoint(st, bridge, tel);
         }
         if (keyEdge('H', m_prevHideCollectedKey) && st.nativeMap.active) {
             executeButton(st, bridge, tel, BTN_HIDE_COLLECTED);
@@ -400,7 +418,7 @@ void InputController::onMouseMove(OverlayAppState& st, float x, float y) {
 
     if (st.nativeMap.active && !ptInRect(st.menuRect, x, y) &&
         !(st.activeDetailMarker().valid() && ptInRect(st.detailRect, x, y))) {
-        st.hoveredMarker = pickProjectedPinNear(st, x, y, 20.0f);
+        st.hoveredMarker = pickNativeMarker(st, x, y, 20.0f);
     }
 }
 
@@ -437,7 +455,7 @@ void InputController::onLButtonDown(OverlayAppState& st, SharedBridge& bridge, c
     }
 
     if (st.nativeMap.active) {
-        MarkerRef picked = pickProjectedPinNear(st, x, y, 22.0f);
+        MarkerRef picked = pickNativeMarker(st, x, y, 22.0f);
         if (picked.valid()) {
             st.pinnedMarker = picked;
             st.detailScroll = 0.0f;
@@ -519,7 +537,7 @@ void InputController::onKeyDown(OverlayAppState& st, SharedBridge& bridge, const
     } else if (vk == st.cfg.quickCollectKey) {
         performQuickCollect(st);
     } else if (vk == st.cfg.quickWaypointKey) {
-        performQuickWaypoint(st, bridge);
+        performQuickWaypoint(st, bridge, tel);
     } else if (vk == 'H') {
         executeButton(st, bridge, tel, BTN_HIDE_COLLECTED);
     }

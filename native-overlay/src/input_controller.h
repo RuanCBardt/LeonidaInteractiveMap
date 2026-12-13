@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <functional>
 #include "app_state.h"
+#include "map_pad.h"
 
 namespace lmap {
 
@@ -25,14 +26,18 @@ public:
     void onChar(OverlayAppState& st, wchar_t ch);
 
 private:
-    MarkerRef pickProjectedPinNear(const OverlayAppState& st, float sx, float sy, float radiusDip) const;
     void executeButton(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, int btnId, int dir = 1);
     void activateMenuRow(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, int rowIdx, bool toggleGroupBox, int dir = 1);
     void nudgeSyncDelay(OverlayAppState& st, int steps);
-    void performQuickCollect(OverlayAppState& st);
-    void performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge);
+    void performQuickCollect(OverlayAppState& st, MarkerRef target = {});
+    void performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel,
+                              MarkerRef target = {}, bool preferMapSelection = false);
+    void updateMapPad(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, bool foreground);
 
     ToggleMenuFn m_onToggleMenu;
+    MapPad m_pad;
+    MapPadButtons m_lastPad;
+    bool m_padWasInMap = false;
 
     bool m_prevMenuKey = false;
     bool m_prevOverlayKey = false;

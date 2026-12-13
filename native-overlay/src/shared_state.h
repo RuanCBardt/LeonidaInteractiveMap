@@ -20,6 +20,9 @@ struct PlayerTelemetry {
     float speedMs = 0.0f;
     bool inVehicle = false;
     bool screenFadedOut = false;
+    bool waypointActive = false;
+    float waypointX = 0.0f;
+    float waypointY = 0.0f;
     uint64_t tickCount = 0;
 };
 
@@ -27,14 +30,19 @@ struct WaypointRequest {
     float x = 0.0f;
     float y = 0.0f;
     float z = 0.0f;
+    bool preferMapSelection = false;
+    bool hadWaypoint = false;
+    float previousX = 0.0f;
+    float previousY = 0.0f;
 };
 
-enum class WaypointStatus { None, Set, Unavailable, Unconfirmed };
+enum class WaypointStatus { None, Set, MapSelection, Unavailable, Unconfirmed };
 
 struct NativePin {
     uint64_t id = 0;
     uint32_t style = 0;
     uint32_t sprite = 0;
+    uint32_t modifier = 0;
     float scale = 1.0f;
     double wx = 0.0;
     double wy = 0.0;

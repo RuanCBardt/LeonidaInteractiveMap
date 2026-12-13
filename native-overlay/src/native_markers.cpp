@@ -82,8 +82,14 @@ NativePin makeNativeMarker(const OverlayAppState& state, MarkerRef ref) {
     const bool collected = state.data.isCollected(ref);
     NativePin pin;
     pin.id = pinId(ref);
-    pin.style = nativeBlipHash(collected ? "blip_style_investigation" : "blip_style_activity");
+    // The generic collectible style has the pause-map actions and no unselectable component.
+    // Category-specific collectible styles inherit that component on build 1.0.2.1.
+    pin.style = nativeBlipHash("blip_style_collectible");
     pin.sprite = nativeBlipHash(spriteFor(state, ref));
+    // Stock color-only modifiers in blip_data.zmt, with no map action or sprite changes.
+    constexpr uint32_t collectiblePink = 0x3B249995u;
+    constexpr uint32_t collectedGrey = 0x4BDC0561u;
+    pin.modifier = collected ? collectedGrey : collectiblePink;
     pin.scale = (collected ? 0.72f : 1.0f) * state.cfg.iconScale;
     state.markerWorldPos(*state.data.getMarker(ref), pin.wx, pin.wy);
     return pin;
@@ -149,6 +155,27 @@ void projectNativeMarkerHitTargets(OverlayAppState& state) {
             state.visiblePins.push_back({ref, x, y, state.data.isCollected(ref)});
         }
     }
+}
+
+MarkerRef pickNativeMarker(const OverlayAppState& state, float x, float y, float radius) {
+    MarkerRef closest;
+    float distanceSquared = radius * radius;
+    for (const auto& pin : state.visiblePins) {
+        if (!state.markerShown(pin.ref)) continue;
+        const float dx = pin.sx - x, dy = pin.sy - y;
+        const float next = dx * dx + dy * dy;
+        if (next < distanceSquared ||
+            (closest.valid() && next == distanceSquared && pinId(pin.ref) < pinId(closest))) {
+            distanceSquared = next;
+            closest = pin.ref;
+        }
+    }
+    return closest;
+}
+
+MarkerRef markerAtMapReticle(const OverlayAppState& state) {
+    // The gamepad pans the map under its fixed reticle. The desktop pointer does not follow it.
+    return pickNativeMarker(state, state.viewW * 0.5f, state.viewH * 0.5f, 36.0f);
 }
 
 } // namespace lmap
