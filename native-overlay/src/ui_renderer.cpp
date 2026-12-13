@@ -90,39 +90,28 @@ void UiRenderer::shutdown() {
     m_d2dFactory.Reset();
 }
 
-void UiRenderer::render(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasManager& icons,
+void UiRenderer::render(ID2D1DeviceContext* dc, OverlayAppState& st,
                         const PlayerTelemetry& tel, float viewW, float viewH) {
     st.viewW = viewW;
     st.viewH = viewH;
     st.buttons.clear();
-    st.visiblePins.clear();
 
     dc->BeginDraw();
     dc->SetTransform(D2D1::Matrix3x2F::Identity());
     dc->Clear(D2D1::ColorF(0, 0, 0, 0));
 
     if (!tel.screenFadedOut) {
-        // 1. Direct projection overlay onto GTA VI's NATIVE world map!
-        if (st.nativeMap.active) {
-            if (st.cfg.overlayEnabled) {
-                renderNativeMapPins(dc, st, icons, tel);
-            }
-            if (st.cfg.showMapBanner) {
-                renderNativeMapBanner(dc, st);
-            }
-        } else if (!st.menuOpen && st.cfg.showNearbyHud && tel.valid) {
-            renderNearbyHud(dc, st, icons, tel);
-        }
+        if (st.cfg.showMapBanner && st.nativeMap.active) renderNativeMapBanner(dc, st);
 
         // 2. Floating Walkthrough Detail Card (shown when hovering a pin on native map OR pinning from menu)
         if ((st.nativeMap.active && st.cfg.overlayEnabled && st.activeDetailMarker().valid()) ||
             (st.menuOpen && st.activeDetailMarker().valid())) {
-            renderDetailCard(dc, st, icons, tel);
+            renderDetailCard(dc, st, tel);
         }
 
         // 3. Compact Left-Side Control Menu (leaving GTA VI's live native map visible beside it!)
         if (st.menuOpen) {
-            renderControlMenu(dc, st, icons, tel);
+            renderControlMenu(dc, st, tel);
         }
 
         // 4. Transient toast feedback
@@ -132,156 +121,6 @@ void UiRenderer::render(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasMa
     }
 
     dc->EndDraw();
-}
-
-void UiRenderer::renderMarkerIcon(ID2D1DeviceContext* dc, IconAtlasManager& icons, MapSource src,
-                                  const Category* cat, float x, float y, float radius,
-                                  bool collected, bool highlighted, float alpha) {
-    float effAlpha = (collected ? 0.40f : 1.0f) * alpha;
-    uint32_t col = cat ? cat->rgb : 0x38E8FF;
-
-    if (highlighted) {
-        m_brush->SetColor(rgba(0xFF4DA6, 0.34f * alpha));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius + 7.5f, radius + 7.5f), m_brush.Get());
-        m_brush->SetColor(rgba(0x38E8FF, 0.96f * alpha));
-        dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius + 4.2f, radius + 4.2f), m_brush.Get(), 2.2f);
-    }
-
-    ID2D1Bitmap* atlas = (src == MapSource::MapGenie) ? icons.mapgenieAtlas() : icons.gamerskyAtlas();
-    if (atlas && cat && cat->iconRect.valid()) {
-        m_brush->SetColor(rgba(0x0A0E17, 0.84f * effAlpha));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius + 1.6f, radius + 1.6f), m_brush.Get());
-        m_brush->SetColor(rgba(col, 0.90f * effAlpha));
-        dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius + 1.6f, radius + 1.6f), m_brush.Get(), 1.3f);
-
-        D2D1_RECT_F srcR = D2D1::RectF(
-            static_cast<float>(cat->iconRect.x),
-            static_cast<float>(cat->iconRect.y),
-            static_cast<float>(cat->iconRect.x + cat->iconRect.w),
-            static_cast<float>(cat->iconRect.y + cat->iconRect.h)
-        );
-        float iconR = radius * 0.90f;
-        D2D1_RECT_F dstR = D2D1::RectF(x - iconR, y - iconR, x + iconR, y + iconR);
-        dc->DrawBitmap(atlas, dstR, effAlpha, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcR);
-    } else {
-        m_brush->SetColor(rgba(0x0A0E17, 0.88f * effAlpha));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius + 1.6f, radius + 1.6f), m_brush.Get());
-        m_brush->SetColor(rgba(col, effAlpha));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(x, y), radius * 0.78f, radius * 0.78f), m_brush.Get());
-    }
-
-    if (collected) {
-        float bx = x + radius * 0.72f;
-        float by = y - radius * 0.72f;
-        m_brush->SetColor(rgba(0x28D17C, 0.96f * effAlpha));
-        dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, by), 4.4f, 4.4f), m_brush.Get());
-        m_brush->SetColor(rgba(0xFFFFFF, 0.96f * effAlpha));
-        dc->DrawLine(D2D1::Point2F(bx - 2.0f, by), D2D1::Point2F(bx - 0.3f, by + 1.7f), m_brush.Get(), 1.4f);
-        dc->DrawLine(D2D1::Point2F(bx - 0.3f, by + 1.7f), D2D1::Point2F(bx + 2.3f, by - 1.7f), m_brush.Get(), 1.4f);
-    }
-}
-
-void UiRenderer::renderNativeMapPins(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasManager& icons,
-                                     const PlayerTelemetry& /*tel*/) {
-    // Estimate live zoom density in pixels per 100 world meters to auto-scale icon sizes gracefully
-    float p0x = 0, p0y = 0, p1x = 0, p1y = 0;
-    float pxPer100m = 18.0f;
-    if (st.nativeMap.projectWorldToDip(st.nativeMap.camCenterX, st.nativeMap.camCenterY, st.viewW, st.viewH, p0x, p0y) &&
-        st.nativeMap.projectWorldToDip(st.nativeMap.camCenterX + 100.0, st.nativeMap.camCenterY, st.viewW, st.viewH, p1x, p1y)) {
-        pxPer100m = std::hypot(p1x - p0x, p1y - p0y);
-    }
-
-    float baseR = std::clamp(7.5f + std::log2(std::max(1.0f, pxPer100m)) * 1.15f, 7.5f, 13.5f) * st.cfg.iconScale;
-    float alpha = st.cfg.overlayOpacity * (st.nativeMap.inInterior ? 0.35f : 1.0f);
-
-    // Safe margin so icons don't overlap GTA VI's very top/bottom edge HUD bars unnecessarily
-    const float margin = 24.0f;
-    st.visiblePins.reserve(512);
-
-    auto projectDataset = [&](const Dataset& ds) {
-        if (!ds.loaded) return;
-        for (int i = 0; i < static_cast<int>(ds.markers.size()); ++i) {
-            const auto& m = ds.markers[i];
-            if (m.catIndex >= 0 && !ds.categories[m.catIndex].enabled) continue;
-            bool coll = st.data.progress.isCollected(m.progressKey);
-            if (st.cfg.hideCollected && coll) continue;
-
-            double wx = 0, wy = 0;
-            st.markerWorldPos(m, wx, wy);
-            float sx = 0, sy = 0;
-            if (!st.nativeMap.projectWorldToDip(wx, wy, st.viewW, st.viewH, sx, sy)) continue;
-            if (sx < -margin || sx > st.viewW + margin || sy < -margin || sy > st.viewH + margin) continue;
-
-            MarkerRef ref{ds.source, i};
-            st.visiblePins.push_back({ref, sx, sy, coll});
-
-            if (st.registeredPins.contains(pinId(ref))) continue;
-            if (ref == st.hoveredMarker || ref == st.pinnedMarker) continue;  // draw highlighted on top later
-            const Category* cat = (m.catIndex >= 0) ? &ds.categories[m.catIndex] : nullptr;
-            renderMarkerIcon(dc, icons, ds.source, cat, sx, sy, baseR, coll, false, alpha);
-        }
-    };
-
-    if (st.cfg.source == MapSource::Gamersky || st.cfg.source == MapSource::Both) projectDataset(st.data.gamersky);
-    if (st.cfg.source == MapSource::MapGenie || st.cfg.source == MapSource::Both) projectDataset(st.data.mapgenie);
-
-    // Draw Hovered marker & tooltip on top
-    if (st.markerShown(st.hoveredMarker) && st.hoveredMarker != st.pinnedMarker) {
-        if (const Marker* m = st.data.getMarker(st.hoveredMarker)) {
-            double wx = 0, wy = 0;
-            st.markerWorldPos(*m, wx, wy);
-            float sx = 0, sy = 0;
-            if (st.nativeMap.projectWorldToDip(wx, wy, st.viewW, st.viewH, sx, sy)) {
-                const Category* cat = st.data.getCategory(st.hoveredMarker);
-                if (!st.registeredPins.contains(pinId(st.hoveredMarker))) {
-                    renderMarkerIcon(dc, icons, st.hoveredMarker.source, cat, sx, sy, baseR + 2.0f,
-                                     st.data.progress.isCollected(m->progressKey), true, 1.0f);
-                }
-
-                std::wstring tip = m->wtitle;
-                if (cat && !cat->wname.empty()) tip = L"[" + cat->wname + L"] " + tip;
-                float w = std::clamp(static_cast<float>(tip.size()) * 11.5f + 22.0f, 110.0f, 360.0f);
-                D2D1_RECT_F tr = D2D1::RectF(sx - w * 0.5f, sy - baseR - 34.0f, sx + w * 0.5f, sy - baseR - 10.0f);
-                m_brush->SetColor(rgba(0x0B101C, 0.94f));
-                dc->FillRoundedRectangle(D2D1::RoundedRect(tr, 5.0f, 5.0f), m_brush.Get());
-                m_brush->SetColor(rgba(0x38E8FF, 0.90f));
-                dc->DrawRoundedRectangle(D2D1::RoundedRect(tr, 5.0f, 5.0f), m_brush.Get(), 1.1f);
-                m_brush->SetColor(rgba(0xFFFFFF, 1.0f));
-                dc->DrawText(tip.c_str(), static_cast<UINT32>(tip.size()), m_fontSmallCenter.Get(), tr, m_brush.Get());
-            }
-        }
-    }
-
-    // Draw Pinned / Searched marker with pulsing neon beacon (or edge pointer if currently off-screen!)
-    if (st.markerShown(st.pinnedMarker)) {
-        if (const Marker* m = st.data.getMarker(st.pinnedMarker)) {
-            double wx = 0, wy = 0;
-            st.markerWorldPos(*m, wx, wy);
-            float sx = 0, sy = 0;
-            if (st.nativeMap.projectWorldToDip(wx, wy, st.viewW, st.viewH, sx, sy)) {
-                bool onScreen = (sx >= 16.0f && sx <= st.viewW - 16.0f && sy >= 16.0f && sy <= st.viewH - 16.0f);
-                float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(st.animTime * 5.0));
-                if (onScreen) {
-                    m_brush->SetColor(rgba(0xFF4DA6, 0.25f + 0.35f * pulse));
-                    dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sx, sy), baseR + 10.0f + pulse * 8.0f, baseR + 10.0f + pulse * 8.0f),
-                                    m_brush.Get(), 2.2f);
-                    const Category* cat = st.data.getCategory(st.pinnedMarker);
-                    if (!st.registeredPins.contains(pinId(st.pinnedMarker))) {
-                        renderMarkerIcon(dc, icons, st.pinnedMarker.source, cat, sx, sy, baseR + 3.0f,
-                                         st.data.progress.isCollected(m->progressKey), true, 1.0f);
-                    }
-                } else {
-                    // Clamped directional edge indicator pointing toward off-screen pinned target
-                    float ex = std::clamp(sx, 36.0f, st.viewW - 36.0f);
-                    float ey = std::clamp(sy, 56.0f, st.viewH - 36.0f);
-                    m_brush->SetColor(rgba(0xFF4DA6, 0.92f));
-                    dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(ex, ey), 10.0f, 10.0f), m_brush.Get());
-                    m_brush->SetColor(rgba(0xFFFFFF, 1.0f));
-                    dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(ex, ey), 10.0f + pulse * 4.0f, 10.0f + pulse * 4.0f), m_brush.Get(), 1.6f);
-                }
-            }
-        }
-    }
 }
 
 void UiRenderer::renderNativeMapBanner(ID2D1DeviceContext* dc, OverlayAppState& st) {
@@ -344,7 +183,7 @@ void UiRenderer::drawPillButton(ID2D1DeviceContext* dc, OverlayAppState& st, int
     dc->DrawText(label.c_str(), static_cast<UINT32>(label.size()), m_fontSmallCenter.Get(), r, m_brush.Get());
 }
 
-void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasManager& icons,
+void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st,
                                    const PlayerTelemetry& tel) {
     float op = st.cfg.menuOpacity;
     float panelW = std::clamp(st.viewW * 0.21f, 330.0f, 395.0f);
@@ -534,11 +373,9 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                 dc->DrawRoundedRectangle(D2D1::RoundedRect(cb, 3.0f, 3.0f), m_brush.Get(), 1.2f);
             }
 
-            renderMarkerIcon(dc, icons, row.source, &c, rr.left + 44.0f, (rr.top + rr.bottom) * 0.5f,
-                             8.0f, false, false, c.enabled ? 1.0f : 0.45f);
             m_brush->SetColor(c.enabled ? rgba(0xE8F1FF, 1.0f) : rgba(0x7C8CA8, 0.92f));
             dc->DrawText(c.wname.c_str(), static_cast<UINT32>(c.wname.size()), m_fontSmall.Get(),
-                         D2D1::RectF(rr.left + 58.0f, rr.top, rr.right - 58.0f, rr.bottom), m_brush.Get());
+                         D2D1::RectF(rr.left + 40.0f, rr.top, rr.right - 58.0f, rr.bottom), m_brush.Get());
 
             wchar_t cnt[32];
             if (c.collectedCount > 0) std::swprintf(cnt, 32, L"%d/%d", c.collectedCount, c.totalCount);
@@ -548,13 +385,10 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                          D2D1::RectF(rr.right - 56.0f, rr.top, rr.right - 4.0f, rr.bottom), m_brush.Get());
         } else if (row.kind == MenuListRow::Kind::SearchResult) {
             if (const Marker* m = st.data.getMarker(row.markerRef)) {
-                const Category* cat = st.data.getCategory(row.markerRef);
                 bool coll = st.data.progress.isCollected(m->progressKey);
-                renderMarkerIcon(dc, icons, row.source, cat, rr.left + 18.0f, (rr.top + rr.bottom) * 0.5f,
-                                 8.0f, coll, row.markerRef == st.pinnedMarker);
                 m_brush->SetColor(coll ? rgba(0x7D92A8, 0.85f) : rgba(0xFFFFFF, 1.0f));
                 dc->DrawText(m->wtitle.c_str(), static_cast<UINT32>(m->wtitle.size()), m_fontSmall.Get(),
-                             D2D1::RectF(rr.left + 32.0f, rr.top, rr.right - 58.0f, rr.bottom), m_brush.Get());
+                             D2D1::RectF(rr.left + 14.0f, rr.top, rr.right - 58.0f, rr.bottom), m_brush.Get());
                 if (tel.valid) {
                     double wx = 0, wy = 0;
                     st.markerWorldPos(*m, wx, wy);
@@ -575,7 +409,7 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                     name = tr(st, L"Language / 界面语言", L"界面语言 / Language"); on = true;
                     val = isEn(st) ? L"English" : L"简体中文"; break;
                 case SET_OVERLAY_ENABLED:
-                    name = tr(st, L"Native Map Marker Overlay", L"原生世界地图点位覆盖层");
+                    name = tr(st, L"Game Map Markers", L"原生世界地图点位覆盖层");
                     on = st.cfg.overlayEnabled; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
                 case SET_DETAIL_ON_HOVER:
                     name = tr(st, L"Show Detail Card on Hover", L"悬停点位自动显示攻略卡");
@@ -583,15 +417,9 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                 case SET_HIDE_COLLECTED:
                     name = tr(st, L"Hide Collected Markers", L"隐藏已收集的点位");
                     on = st.cfg.hideCollected; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
-                case SET_USE_NATIVE_PINS:
-                    name = tr(st, L"Use game blips when available", L"可用时使用游戏图标");
-                    on = st.cfg.useNativePins; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
                 case SET_SHOW_BANNER:
                     name = tr(st, L"Top Status Banner on Map", L"原生地图顶部状态提示条");
                     on = st.cfg.showMapBanner; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
-                case SET_SHOW_NEARBY_HUD:
-                    name = tr(st, L"Nearby Collectibles HUD", L"平时游玩显示附近收集提示");
-                    on = st.cfg.showNearbyHud; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
                 case SET_SYNC_DELAY_PLUS:
                     name = tr(st, L"Motion Sync Delay ([ / ])", L"移动同步延迟 (键 [ / ])");
                     on = (st.cfg.syncDelayMs != 0);
@@ -600,9 +428,6 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                 case SET_ICON_SCALE:
                     name = tr(st, L"Marker Icon Scale", L"地图图标尺寸"); on = true;
                     std::swprintf(vbuf, 64, L"%.2fx", st.cfg.iconScale); val = vbuf; break;
-                case SET_OVERLAY_OPACITY:
-                    name = tr(st, L"Marker Opacity", L"图标透明度"); on = true;
-                    std::swprintf(vbuf, 64, L"%.0f%%", st.cfg.overlayOpacity * 100.0f); val = vbuf; break;
                 case SET_OFFSET_X_PLUS:
                     name = tr(st, L"World X Offset (±10m)", L"世界坐标 X 微调 (±10m)"); on = (st.cfg.offsetWx != 0.0);
                     minusBtnId = SET_OFFSET_X_MINUS; plusBtnId = SET_OFFSET_X_PLUS;
@@ -670,7 +495,7 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
     dc->DrawText(footTxt.c_str(), static_cast<UINT32>(footTxt.size()), m_fontSmallCenter.Get(), footR, m_brush.Get());
 }
 
-void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasManager& icons,
+void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st,
                                   const PlayerTelemetry& tel) {
     MarkerRef ref = st.activeDetailMarker();
     const Marker* m = st.data.getMarker(ref);
@@ -693,14 +518,13 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
     float x1 = st.detailRect.right - 14.0f;
     float y = st.detailRect.top + 14.0f;
 
-    renderMarkerIcon(dc, icons, ref.source, cat, x0 + 13.0f, y + 16.0f, 12.5f, coll, false);
 
     std::wstring srcTag = (ref.source == MapSource::Gamersky) ? tr(st, L"Gamersky", L"游民星空") : L"MapGenie";
     if (isPinned) srcTag += tr(st, L" · Pinned", L" · 已锁定");
     std::wstring catLine = srcTag + (cat ? (L"  ·  " + cat->wname) : L"");
     m_brush->SetColor(rgba(cat ? cat->rgb : 0x38E8FF, 1.0f));
     dc->DrawText(catLine.c_str(), static_cast<UINT32>(catLine.size()), m_fontSmall.Get(),
-                 D2D1::RectF(x0 + 34.0f, y, x1 - 28.0f, y + 16.0f), m_brush.Get());
+                 D2D1::RectF(x0, y, x1 - 28.0f, y + 16.0f), m_brush.Get());
 
     if (st.menuOpen && isPinned) {
         D2D1_RECT_F cr = D2D1::RectF(x1 - 24.0f, y - 2.0f, x1, y + 20.0f);
@@ -709,7 +533,7 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
 
     m_brush->SetColor(rgba(0xFFFFFF, 1.0f));
     dc->DrawText(m->wtitle.c_str(), static_cast<UINT32>(m->wtitle.size()), m_fontTitle.Get(),
-                 D2D1::RectF(x0 + 34.0f, y + 16.0f, x1 - 24.0f, y + 38.0f), m_brush.Get());
+                 D2D1::RectF(x0, y + 16.0f, x1 - 24.0f, y + 38.0f), m_brush.Get());
     y += 44.0f;
 
     double wx = 0, wy = 0;
@@ -791,69 +615,6 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
         }
         m_brush->SetColor(rgba(0x38E8FF, 0.96f));
         dc->DrawText(qh, static_cast<UINT32>(std::wcslen(qh)), m_fontSmallCenter.Get(), hr, m_brush.Get());
-    }
-}
-
-void UiRenderer::renderNearbyHud(ID2D1DeviceContext* dc, OverlayAppState& st, IconAtlasManager& icons,
-                                 const PlayerTelemetry& tel) {
-    struct NearItem {
-        MarkerRef ref;
-        double dist;
-        double dx, dy;
-    };
-    std::vector<NearItem> nearItems;
-    nearItems.reserve(64);
-
-    auto scanDs = [&](const Dataset& ds) {
-        if (!ds.loaded) return;
-        for (int i = 0; i < static_cast<int>(ds.markers.size()); ++i) {
-            const auto& m = ds.markers[i];
-            if (m.catIndex >= 0 && !ds.categories[m.catIndex].enabled) continue;
-            if (st.data.progress.isCollected(m.progressKey)) continue;
-            double wx = 0, wy = 0;
-            st.markerWorldPos(m, wx, wy);
-            double dx = wx - tel.wx;
-            double dy = wy - tel.wy;
-            double d = std::hypot(dx, dy);
-            if (d <= 450.0) {
-                nearItems.push_back({{ds.source, i}, d, dx, dy});
-            }
-        }
-    };
-    if (st.cfg.source == MapSource::Gamersky || st.cfg.source == MapSource::Both) scanDs(st.data.gamersky);
-    if (st.cfg.source == MapSource::MapGenie || st.cfg.source == MapSource::Both) scanDs(st.data.mapgenie);
-    if (nearItems.empty()) return;
-
-    std::sort(nearItems.begin(), nearItems.end(), [](const NearItem& a, const NearItem& b) { return a.dist < b.dist; });
-    int showN = std::min(3, static_cast<int>(nearItems.size()));
-
-    float w = 270.0f;
-    float h = 28.0f + showN * 28.0f + 8.0f;
-    D2D1_RECT_F r = D2D1::RectF(st.viewW - w - 20.0f, 20.0f, st.viewW - 20.0f, 20.0f + h);
-    m_brush->SetColor(rgba(0x0B101C, 0.80f));
-    dc->FillRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), m_brush.Get());
-    m_brush->SetColor(rgba(0x38E8FF, 0.60f));
-    dc->DrawRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), m_brush.Get(), 1.1f);
-
-    std::wstring nearTitle = tr(st, L"Nearby Collectibles", L"附近未收集点位");
-    m_brush->SetColor(rgba(0x38E8FF, 0.95f));
-    dc->DrawText(nearTitle.c_str(), static_cast<UINT32>(nearTitle.size()), m_fontSmall.Get(),
-                 D2D1::RectF(r.left + 12.0f, r.top + 4.0f, r.right - 12.0f, r.top + 24.0f), m_brush.Get());
-
-    for (int i = 0; i < showN; ++i) {
-        const auto& it = nearItems[i];
-        const Marker* m = st.data.getMarker(it.ref);
-        const Category* cat = st.data.getCategory(it.ref);
-        if (!m) continue;
-        float ry = r.top + 28.0f + i * 28.0f;
-        renderMarkerIcon(dc, icons, it.ref.source, cat, r.left + 20.0f, ry + 13.0f, 8.0f, false, false, 0.95f);
-        m_brush->SetColor(rgba(0xEDF5FF, 0.95f));
-        dc->DrawText(m->wtitle.c_str(), static_cast<UINT32>(m->wtitle.size()), m_fontSmall.Get(),
-                     D2D1::RectF(r.left + 34.0f, ry, r.right - 60.0f, ry + 26.0f), m_brush.Get());
-        std::wstring ds = formatDist(it.dist);
-        m_brush->SetColor(rgba(0x38D9A9, 0.95f));
-        dc->DrawText(ds.c_str(), static_cast<UINT32>(ds.size()), m_fontSmallCenter.Get(),
-                     D2D1::RectF(r.right - 58.0f, ry, r.right - 6.0f, ry + 26.0f), m_brush.Get());
     }
 }
 

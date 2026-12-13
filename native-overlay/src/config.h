@@ -41,11 +41,8 @@ struct Config {
     bool overlayEnabled    = true;
     bool showDetailOnHover = true;
     bool hideCollected     = false;
-    bool useNativePins     = true;
-    bool showNearbyHud     = false;
     bool showMapBanner     = false;
     float iconScale        = 1.0f;
-    float overlayOpacity   = 0.94f;
     float menuOpacity      = 0.94f;
     int syncDelayMs        = 40;     // Pipeline latency compensation in ms (-50..150, live-tunable via '[' / ']')
     double offsetWx        = 0.0;

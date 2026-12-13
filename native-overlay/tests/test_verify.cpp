@@ -10,7 +10,7 @@
 #include <fstream>
 #include "../src/app_state.h"
 #include "../src/native_map_cam.h"
-#include "../src/tile_manager.h"
+#include "../src/native_markers.h"
 #include "../src/ui_renderer.h"
 #include "../src/vicehook_dyn.h"
 
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     CHECK(cfg.overlayToggleKey == 'O');
     CHECK(cfg.quickCollectKey == 'C');
     CHECK(cfg.quickWaypointKey == 'G');
-    CHECK(cfg.useNativePins && !cfg.showMapBanner);
+    CHECK(!cfg.showMapBanner);
     cfg.hideCollected = true;
     CHECK(cfg.syncDelayMs == 40);
     cfg.syncDelayMs = 55;
@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
     CHECK(cfg2.menuKey == 'N');
     CHECK(cfg2.syncDelayMs == 55);
     CHECK(cfg2.uiLanguage == lmap::UiLanguage::En);
-    CHECK(cfg2.hideCollected && cfg2.useNativePins);
+    CHECK(cfg2.hideCollected);
     std::filesystem::remove(tmpIni);
     std::printf("[PASS] Config INI, ui_language & sync_delay_ms persistence (KB/M only)\n");
 
@@ -79,6 +79,7 @@ int main(int argc, char** argv) {
 
         lmap::NativeMapSnapshot s{};
         s.active = true;
+        s.supportedBuild = true;
         s.vpW = 1920.0f;
         s.vpH = 1080.0f;
         s.zPlane = 10.0f;
@@ -207,7 +208,7 @@ int main(int argc, char** argv) {
     vh::api() = originalApi;
     std::printf("[PASS] GPS waypoint and map blip use their expected ViceHook argument cells\n");
 
-    // 5. Headless Direct2D + WIC IconAtlas + Native Overlay + 3-Tab Control Menu render test
+    // 5. Headless Direct2D + Native Map Control Panel + 3-Tab Control Menu render test
     Microsoft::WRL::ComPtr<ID3D11Device> d3dDev;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dCtx;
     D3D_FEATURE_LEVEL fl{};
@@ -233,11 +234,6 @@ int main(int argc, char** argv) {
     CHECK(SUCCEEDED(d2dCtx->CreateBitmap(D2D1::SizeU(1920, 1080), nullptr, 0, bp, &rt)));
     d2dCtx->SetTarget(rt.Get());
 
-    lmap::IconAtlasManager icons;
-    CHECK(icons.init(assetsDir, d2dCtx.Get()));
-    CHECK(icons.gamerskyAtlas() != nullptr && icons.mapgenieAtlas() != nullptr);
-    std::printf("[PASS] WIC decoded Gamersky & MapGenie icon atlases\n");
-
     lmap::UiRenderer ui;
     CHECK(ui.init(d2dFactory.Get(), d2dCtx.Get()));
 
@@ -247,24 +243,36 @@ int main(int argc, char** argv) {
     tel.wy = 500.0;
     tel.wz = 12.0;
 
-    // Test passive native-map pin projection & hover card
+    // The hit test only exposes handles acknowledged by the game. The panel never draws these icons.
     st.menuOpen = false;
-    st.hoveredMarker = {lmap::MapSource::Gamersky, 0};
-    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+    const auto candidates = lmap::selectNativeMarkers(st, tel, snap);
+    CHECK(candidates.size() == lmap::nativeMarkerLimit);
+    lmap::projectNativeMarkerHitTargets(st);
+    CHECK(st.visiblePins.empty());
+    for (const auto& candidate : candidates) {
+        CHECK(candidate.sprite != 0);
+        st.registeredPins.insert(candidate.id);
+    }
+    lmap::projectNativeMarkerHitTargets(st);
     CHECK(!st.visiblePins.empty());
-    std::printf("[PASS] Native map projection rendered %zu visible markers in viewport\n", st.visiblePins.size());
+
     const lmap::MarkerRef filteredPin = st.visiblePins.front().ref;
+    const auto pending = lmap::makeNativeMarker(st, filteredPin);
     st.pinnedMarker = filteredPin;
     st.hoveredMarker = filteredPin;
     st.data.progress.collected.insert(st.data.getMarker(filteredPin)->progressKey);
+    const auto collected = lmap::makeNativeMarker(st, filteredPin);
+    CHECK(collected.sprite == pending.sprite && collected.style != pending.style && collected.scale < pending.scale);
     st.cfg.hideCollected = true;
-    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+    lmap::projectNativeMarkerHitTargets(st);
     CHECK(!st.activeDetailMarker().valid());
     CHECK(std::ranges::none_of(st.visiblePins, [&](const auto& pin) { return pin.ref == filteredPin; }));
+    CHECK(std::ranges::none_of(lmap::selectNativeMarkers(st, tel, snap),
+        [&](const auto& pin) { return pin.id == lmap::pinId(filteredPin); }));
     st.cfg.hideCollected = false;
-    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+    lmap::projectNativeMarkerHitTargets(st);
     CHECK(std::ranges::any_of(st.visiblePins, [&](const auto& pin) { return pin.ref == filteredPin && pin.collected; }));
-    std::printf("[PASS] Hide Collected suppresses map pins, hit targets and pinned details\n");
+    std::printf("[PASS] Native registration budget, stock sprites, collected styles and hit targets\n");
 
     // Test Control Menu across all 3 tabs in BOTH Chinese and English (including language & +/- sync delay buttons)
     st.menuOpen = true;
@@ -274,7 +282,7 @@ int main(int argc, char** argv) {
         st.cfg.uiLanguage = (lang == 0) ? lmap::UiLanguage::Zh : lmap::UiLanguage::En;
         for (int t = 0; t < 3; ++t) {
             st.activeTab = static_cast<lmap::MenuTab>(t);
-            ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+            ui.render(d2dCtx.Get(), st, tel, 1920.0f, 1080.0f);
             CHECK(!st.buttons.empty());
             for (const auto& b : st.buttons) {
                 if (b.id == lmap::BTN_LANG_TOGGLE) foundLangBtn = true;
@@ -285,15 +293,8 @@ int main(int argc, char** argv) {
     }
     CHECK(foundSyncMinus && foundSyncPlus && foundLangBtn);
 
-    // Test optional nearby gameplay HUD
-    st.nativeMap.active = false;
-    st.menuOpen = false;
-    st.cfg.showNearbyHud = true;
-    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
-
     ui.shutdown();
-    icons.shutdown();
     CoUninitialize();
-    std::printf("[PASS] All Direct2D render passes succeeded (NativeMap + 3-Tab Menu + DetailCard + NearbyHUD)\n");
+    std::printf("[PASS] Native map filter panel and detail card render passed\n");
     return 0;
 }

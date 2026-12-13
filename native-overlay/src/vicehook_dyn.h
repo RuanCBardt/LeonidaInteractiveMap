@@ -177,7 +177,7 @@ inline void setWaypointAtCoord(float x, float y, float z) {
 }
 inline int addBlipForCoords(Hash style, Vector3 pos) { return invoke<int>(ID_BLIP_ADD_FOR_COORDS, style, pos); }
 inline bool doesBlipExist(int id) { return invoke<bool>(ID_DOES_BLIP_EXIST, id); }
-inline void setBlipSprite(int id, Hash sprite) { invoke<void>(ID_SET_BLIP_SPRITE, id, sprite, FALSE); }
+inline void setBlipSprite(int id, Hash sprite) { invoke<void>(ID_SET_BLIP_SPRITE, id, sprite, TRUE); }
 inline void setBlipScale(int id, float scale) { invoke<void>(ID_SET_BLIP_SCALE, id, scale); }
 inline void removeBlip(int id) {
     alignas(16) uint64_t handle[2] = {static_cast<uint32_t>(id), 0};

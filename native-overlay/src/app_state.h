@@ -72,9 +72,7 @@ enum ButtonId : int {
     SET_DETAIL_ON_HOVER = 41,
     SET_HIDE_COLLECTED = 42,
     SET_SHOW_BANNER = 43,
-    SET_SHOW_NEARBY_HUD = 44,
     SET_ICON_SCALE = 45,
-    SET_OVERLAY_OPACITY = 46,
     SET_SYNC_DELAY_MINUS = 47,
     SET_SYNC_DELAY_PLUS = 48,
     SET_OFFSET_X_MINUS = 49,
@@ -83,7 +81,6 @@ enum ButtonId : int {
     SET_OFFSET_Y_PLUS = 52,
     SET_OFFSET_RESET = 53,
     SET_UI_LANGUAGE = 54,
-    SET_USE_NATIVE_PINS = 55,
 };
 
 struct ProjectedPin {
@@ -222,12 +219,9 @@ struct OverlayAppState {
                 SET_OVERLAY_ENABLED,
                 SET_DETAIL_ON_HOVER,
                 SET_HIDE_COLLECTED,
-                SET_USE_NATIVE_PINS,
                 SET_SHOW_BANNER,
-                SET_SHOW_NEARBY_HUD,
                 SET_SYNC_DELAY_PLUS,
                 SET_ICON_SCALE,
-                SET_OVERLAY_OPACITY,
                 SET_OFFSET_X_PLUS,
                 SET_OFFSET_Y_PLUS,
                 SET_OFFSET_RESET,

@@ -215,27 +215,16 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
             st.cfg.overlayEnabled = !st.cfg.overlayEnabled;
             st.saveConfig();
             st.showToast(st.cfg.overlayEnabled
-                ? tr(st, L"Native Map Overlay: ON", L"原生地图覆盖层: 已开启")
-                : tr(st, L"Native Map Overlay: HIDDEN", L"原生地图覆盖层: 已隐藏"));
+                ? tr(st, L"Game Map Markers: ON", L"原生地图覆盖层: 已开启")
+                : tr(st, L"Game Map Markers: HIDDEN", L"原生地图覆盖层: 已隐藏"));
             break;
         case SET_DETAIL_ON_HOVER:
             st.cfg.showDetailOnHover = !st.cfg.showDetailOnHover;
             st.saveConfig();
             break;
-        case SET_USE_NATIVE_PINS:
-            st.cfg.useNativePins = !st.cfg.useNativePins;
-            st.saveConfig();
-            break;
         case SET_SHOW_BANNER:
             st.cfg.showMapBanner = !st.cfg.showMapBanner;
             st.saveConfig();
-            break;
-        case SET_SHOW_NEARBY_HUD:
-            st.cfg.showNearbyHud = !st.cfg.showNearbyHud;
-            st.saveConfig();
-            st.showToast(st.cfg.showNearbyHud
-                ? tr(st, L"Nearby Collectibles HUD: ON", L"游玩时附近收集提示: 已开启")
-                : tr(st, L"Nearby Collectibles HUD: OFF", L"游玩时附近收集提示: 已关闭"));
             break;
         case SET_SYNC_DELAY_MINUS:
             nudgeSyncDelay(st, -1);
@@ -249,15 +238,6 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
             for (int i = 0; i < 4; ++i) if (std::fabs(st.cfg.iconScale - vals[i]) < 0.1f) cur = i;
             cur = (cur + (dir >= 0 ? 1 : 3)) % 4;
             st.cfg.iconScale = vals[cur];
-            st.saveConfig();
-            break;
-        }
-        case SET_OVERLAY_OPACITY: {
-            const float vals[] = {0.60f, 0.78f, 0.92f, 1.0f};
-            int cur = 2;
-            for (int i = 0; i < 4; ++i) if (std::fabs(st.cfg.overlayOpacity - vals[i]) < 0.08f) cur = i;
-            cur = (cur + (dir >= 0 ? 1 : 3)) % 4;
-            st.cfg.overlayOpacity = vals[cur];
             st.saveConfig();
             break;
         }

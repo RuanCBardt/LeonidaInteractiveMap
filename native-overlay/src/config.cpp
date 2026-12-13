@@ -95,16 +95,10 @@ bool Config::load(const std::filesystem::path& iniPath) {
             showDetailOnHover = parseBool(v, true);
         } else if (k == "hide_collected") {
             hideCollected = parseBool(v, false);
-        } else if (k == "use_native_pins") {
-            useNativePins = parseBool(v, true);
-        } else if (k == "show_nearby_hud") {
-            showNearbyHud = parseBool(v, false);
         } else if (k == "show_map_banner") {
             showMapBanner = parseBool(v, true);
         } else if (k == "icon_scale") {
             iconScale = std::clamp(static_cast<float>(std::atof(v.c_str())), 0.5f, 2.0f);
-        } else if (k == "overlay_opacity") {
-            overlayOpacity = std::clamp(static_cast<float>(std::atof(v.c_str())), 0.3f, 1.0f);
         } else if (k == "menu_opacity") {
             menuOpacity = std::clamp(static_cast<float>(std::atof(v.c_str())), 0.4f, 1.0f);
         } else if (k == "sync_delay_ms") {
@@ -153,11 +147,8 @@ bool Config::save(const std::filesystem::path& iniPath) const {
     f << "overlay_enabled=" << (overlayEnabled ? 1 : 0) << "\n";
     f << "show_detail_on_hover=" << (showDetailOnHover ? 1 : 0) << "\n";
     f << "hide_collected=" << (hideCollected ? 1 : 0) << "\n";
-    f << "use_native_pins=" << (useNativePins ? 1 : 0) << "\n";
-    f << "show_nearby_hud=" << (showNearbyHud ? 1 : 0) << "\n";
     f << "show_map_banner=" << (showMapBanner ? 1 : 0) << "\n";
     f << "icon_scale=" << iconScale << "\n";
-    f << "overlay_opacity=" << overlayOpacity << "\n";
     f << "menu_opacity=" << menuOpacity << "\n";
     f << "sync_delay_ms=" << syncDelayMs << "\n\n";
 

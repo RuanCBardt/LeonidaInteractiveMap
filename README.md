@@ -6,15 +6,17 @@ Esta adaptação funciona no mapa de pausa do GTA VI com ViceHook no Windows. Us
 | --- | --- |
 | Passe o mouse sobre um ícone e pressione **G** | Define o destino no GPS do jogo. Se o ViceHook suspender os scripts durante a pausa, aplica o pedido ao voltar à partida. |
 | Passe o mouse sobre um ícone e pressione **C** | Marca ou desmarca o ponto como coletado e salva o progresso. |
-| **H** | Alterna a exibição dos pontos coletados. Quando visíveis, os ícones coletados aparecem com 40% da opacidade. |
+| **H** | Alterna a exibição dos pontos coletados. Quando visíveis, eles usam o estilo cinza do jogo em tamanho reduzido. |
 | **N** | Abre busca, filtros e configurações. Também é possível selecionar um resultado e clicar em **Set GPS Waypoint**. |
 | **O** | Alterna os marcadores do mod. |
 
-O mod registra até 24 pontos próximos antes de abrir o mapa, para que eles já tenham ícones nativos se o ViceHook pausar a execução dos scripts. Esses pontos também podem aparecer no minimapa. Quando os scripts continuam rodando no mapa de pausa, o limite sobe para 64 pontos visíveis. Os demais são desenhados sobre o mapa de pausa, inclusive os coletados para aplicar a transparência. A opção **Use game blips when available** em **Settings** controla o uso de sprites nativos. Um ícone nativo alterado enquanto os scripts estão suspensos é atualizado quando eles retomam.
+Todos os marcadores desta edição são desenhados pelo GTA VI. Cartas, dobrões, revistas, veículos e outras categorias usam símbolos do catálogo do jogo. Categorias sem um símbolo específico usam o símbolo genérico de coletável do GTA VI. O código do mod projeta as coordenadas para localizar o marcador sob o mouse.
 
-Para atualizar uma instalação existente, feche o jogo, guarde uma cópia da edição antiga e deixe apenas `LeonidaNativeMap.asi` ativa na pasta `mods`. A nova edição lê o mesmo `mods/LeonidaMap/progress.json` usado pela anterior. Mantenha a pasta `LeonidaMap` com os dados, ícones e progresso.
+O mod registra até 192 pontos por vez, com prioridade para a região do mapa que estiver em vista ou para a área próxima do jogador. Os pontos também podem aparecer no minimapa. No ViceHook 0.3.3, o jogo suspende a execução dos scripts na pausa. Mudanças de região e de status aparecem nos ícones ao voltar à partida e reabrir o mapa. Se você navegar para uma área distante, feche o mapa por alguns segundos e volte a abri-lo para carregar aquela região. A marcação de coletado é salva assim que você pressiona **C**.
 
-A documentação do [ViceHook](https://github.com/0x000NULL/vicehook) e a [referência de chamadas de mapa do VISE](https://github.com/MiguVT/VISE-linux/blob/main/docs/re-deep/cam-hud-streaming-1.0.2.1.md) descrevem as interfaces usadas.
+Para atualizar uma instalação existente, feche o jogo, guarde uma cópia da edição antiga e deixe apenas `LeonidaNativeMap.asi` ativa na pasta `mods`. A nova edição lê o mesmo `mods/LeonidaMap/progress.json` usado pela anterior. Mantenha os arquivos de dados em `mods/LeonidaMap/data`.
+
+A documentação do [ViceHook](https://github.com/0x000NULL/vicehook), a [referência de mapa do VISE](https://github.com/MiguVT/VISE-linux/blob/main/docs/re-deep/cam-hud-streaming-1.0.2.1.md) e o [catálogo de símbolos do GTA VI](https://sixstarmods.com/wiki/blips/) descrevem as interfaces e os ícones usados.
 
 ## Leonida Interactive Map Overlay (GTA VI PC / ViceHook)
 
@@ -25,8 +27,6 @@ A documentação do [ViceHook](https://github.com/0x000NULL/vicehook) e a [refer
 
 An in-game interactive collectibles & POI map overlay `.asi` plugin for **GTA VI PC ports** (`LarpCity` / `larp` + `ViceHook.dll`), combining **MapGenie (English)** and **Gamersky (Chinese)** datasets (~8,900+ markers), with **live English / 简体中文 UI switching**, collection progress tracking, search, walkthrough cards, and safe ground-probed teleportation.
 
-![Native World Map Direct Overlay Screenshot](docs/screenshots/native_overlay.png)
-
 ---
 
 ## Two Editions Included / 两个版本的区别
@@ -35,7 +35,7 @@ This repository provides **two independent `.asi` editions** that share the exac
 
 | Feature / 特性 | Edition 1: Native Map Overlay (`LeonidaNativeMap.asi`) ⭐ Recommended | Edition 2: Standalone Interactive Map (`LeonidaMap.asi`) |
 |---|---|---|
-| **How it works / 实现方式** | **Projects markers 1:1 directly onto GTA VI's native world map** via read-only `MapCam` / `grcViewport` matrix reading (zero code hooks, no duplicate base map) | Draws an **independent full-screen interactive map + corner radar minimap** using bundled `4096×4096` Day/Night maps + optional online HD tiles (`z=13..15`) |
+| **How it works / 实现方式** | GTA VI draws the blips using stock sprites. Read-only `MapCam` / `grcViewport` projection matches pointer positions to those blips. | Draws an **independent full-screen interactive map + corner radar minimap** using bundled `4096×4096` Day/Night maps + optional online HD tiles (`z=13..15`) |
 | **Control UI / 控制方式** | Click-through on native map + compact left-side floating Control Menu (`N`) & hover detail card | Full standalone modal map (`N`) with left filter sidebar, detail card, and rotating/North-up corner minimap (`O`) |
 | **Input / 输入兼容** | **Pure Keyboard & Mouse** — intentionally removes all gamepad bindings so controller inputs are never hijacked from GTA VI | **Keyboard/Mouse + Full Gamepad** (Xbox & PlayStation via ViceHook SDL3/XInput: `LB+↓` map, `LB+↑` minimap, sticks, triggers, D-pad snap) |
 | **Motion Sync / 平移同步** | Tear-free matrix double-read + waitable DXGI swapchain (`MaxFrameLatency=1`) + live-tunable motion-sync buffer (`[` / `]` ±5ms) | Self-rendered smooth 60–144 FPS canvas |

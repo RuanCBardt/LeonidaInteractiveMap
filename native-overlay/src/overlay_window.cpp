@@ -3,104 +3,21 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <chrono>
-#include <string_view>
+#include "native_markers.h"
 
 namespace lmap {
 
 namespace {
-constexpr uint32_t mapHash(std::string_view name) {
-    uint32_t hash = 0;
-    for (unsigned char c : name) {
-        hash += c;
-        hash += hash << 10;
-        hash ^= hash >> 6;
-    }
-    hash += hash << 3;
-    hash ^= hash >> 11;
-    return hash + (hash << 15);
-}
-
-NativePin makeNativePin(const OverlayAppState& st, MarkerRef ref) {
-    const Marker& marker = *st.data.getMarker(ref);
-    const Category* cat = st.data.getCategory(ref);
-    const std::string name = cat ? MapDataStore::toLowerAscii(cat->name) : "";
-    NativePin pin;
-    pin.id = pinId(ref);
-    pin.style = mapHash("blip_style_activity");
-    pin.scale = 0.8f * st.cfg.iconScale;
-    st.markerWorldPos(marker, pin.wx, pin.wy);
-    if (name.find("safehouse") != std::string::npos || name == "藏身处") {
-        pin.style = mapHash("blip_style_safehouse");
-    } else if (name.find("store") != std::string::npos || name.find("ammu") != std::string::npos) {
-        pin.style = mapHash("blip_style_store");
-    } else if (name == "atm" || name == "bank") {
-        pin.sprite = mapHash("blip_cash");
-    } else if (name.find("vehicle") != std::string::npos || name == "出众载具") {
-        pin.sprite = mapHash("blip_car");
-    } else if (name.find("weapon") != std::string::npos || name == "改款武器") {
-        pin.sprite = mapHash("blip_weapon_pistol");
-    }
-    return pin;
-}
-
-void publishNativePins(const OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, bool canDraw) {
-    std::vector<NativePin> desired;
-    if (st.cfg.useNativePins && st.cfg.overlayEnabled && st.nativeMap.supportedBuild &&
-        !st.nativeMap.inInterior && !tel.screenFadedOut && bridge.nativePinsAvailable.load()) {
-        struct Candidate {
-            MarkerRef ref;
-            double distanceSquared;
-        };
-        std::vector<Candidate> candidates;
-        size_t maxPins = 0;
-        if (st.nativeMap.active) {
-            if (!canDraw) return;
-            maxPins = 64;
-            for (const auto& pin : st.visiblePins) {
-                if (pin.collected || pin.sx < 0 || pin.sy < 0 || pin.sx > st.viewW || pin.sy > st.viewH) continue;
-                const double x = pin.sx - st.viewW * 0.5;
-                const double y = pin.sy - st.viewH * 0.5;
-                candidates.push_back({pin.ref, x * x + y * y});
-            }
-        } else if (tel.valid) {
-            // Seed nearby game blips before opening the pause map, which can suspend the script fiber.
-            maxPins = 24;
-            constexpr double nearbyMeters = 1250.0;
-            for (MapSource source : {MapSource::MapGenie, MapSource::Gamersky}) {
-                if (st.cfg.source != MapSource::Both && st.cfg.source != source) continue;
-                const auto& data = st.data.datasetFor(source);
-                for (int i = 0; i < static_cast<int>(data.markers.size()); ++i) {
-                    const Marker& marker = data.markers[i];
-                    if (marker.catIndex >= 0 && !data.categories[marker.catIndex].enabled) continue;
-                    double wx, wy;
-                    st.markerWorldPos(marker, wx, wy);
-                    const double dx = wx - tel.wx, dy = wy - tel.wy;
-                    const double distSq = dx * dx + dy * dy;
-                    if (distSq <= nearbyMeters * nearbyMeters && !st.data.progress.isCollected(marker.progressKey)) {
-                        candidates.push_back({{source, i}, distSq});
-                    }
-                }
-            }
-        }
-        const size_t count = std::min(maxPins, candidates.size());
-        std::partial_sort(candidates.begin(), candidates.begin() + count, candidates.end(),
-            [](const Candidate& a, const Candidate& b) {
-                if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
-                return pinId(a.ref) < pinId(b.ref);
-            });
-        desired.reserve(count);
-        for (size_t i = 0; i < count; ++i) desired.push_back(makeNativePin(st, candidates[i].ref));
-    }
-
+void publishNativePins(const OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel,
+                       const NativeMapSnapshot& view) {
+    auto desired = bridge.nativePinsAvailable.load() ? selectNativeMarkers(st, tel, view) : std::vector<NativePin>{};
     std::lock_guard lock(bridge.mapMtx);
     if (desired != bridge.desiredPins) {
         bridge.desiredPins = std::move(desired);
         ++bridge.pinRevision;
     }
 }
-} // namespace
 
-namespace {
 constexpr wchar_t kOverlayClassName[] = L"LeonidaNativeMapOverlayWndClass";
 
 struct FindGameCtx {
@@ -267,7 +184,6 @@ bool OverlayWindow::initGraphics(int width, int height) {
 
     if (!resizeSwapChain(m_width, m_height)) return false;
 
-    m_icons.init(m_state.baseDir, m_d2dCtx.Get());
     m_ui.init(m_d2dFactory.Get(), m_d2dCtx.Get());
     return true;
 }
@@ -303,7 +219,6 @@ bool OverlayWindow::resizeSwapChain(int width, int height) {
 
 void OverlayWindow::releaseGraphics() {
     m_ui.shutdown();
-    m_icons.shutdown();
     if (m_frameLatencyWaitable) {
         CloseHandle(m_frameLatencyWaitable);
         m_frameLatencyWaitable = nullptr;
@@ -367,7 +282,7 @@ void OverlayWindow::syncToGameWindow() {
     }
 
     bool needDraw = m_state.nativeMap.active || m_state.menuOpen ||
-                    m_state.cfg.showNearbyHud || m_state.toastTimer > 0.0;
+                    m_state.toastTimer > 0.0;
     bool shouldShow = ourProcActive && needDraw;
     if (shouldShow != m_visible) {
         ShowWindow(m_hwnd, shouldShow ? (m_state.menuOpen ? SW_SHOW : SW_SHOWNOACTIVATE) : SW_HIDE);
@@ -446,6 +361,8 @@ void OverlayWindow::threadMain() {
 
     auto lastTime = std::chrono::steady_clock::now();
     auto lastPinsPublished = lastTime - std::chrono::seconds(1);
+    NativeMapSnapshot lastOutdoorView{};
+    auto lastOutdoorSeen = lastTime;
     MSG msg{};
     while (m_running.load() && (!m_bridge || !m_bridge->shutdownRequested.load())) {
         // Wait for previous flip scanout BEFORE sampling camera so our matrix timestamp has minimal jitter
@@ -481,16 +398,20 @@ void OverlayWindow::threadMain() {
 
         PlayerTelemetry tel = m_bridge ? m_bridge->readTelemetry() : PlayerTelemetry{};
         if (m_bridge) {
+            {
+                std::lock_guard lock(m_bridge->mapMtx);
+                m_state.registeredPins = m_bridge->registeredPins;
+            }
+            m_state.viewW = static_cast<float>(m_width) * (96.0f / m_dpi);
+            m_state.viewH = static_cast<float>(m_height) * (96.0f / m_dpi);
+            projectNativeMarkerHitTargets(m_state);
             m_input.updateFrame(m_state, *m_bridge, tel, m_gameHwnd, m_dpi, dt);
-            std::lock_guard lock(m_bridge->mapMtx);
-            m_state.registeredPins = m_bridge->registeredPins;
         }
 
-        const bool canDraw = m_visible && m_d2dCtx && m_swapChain && !tel.screenFadedOut;
         if (m_visible && m_d2dCtx && m_swapChain) {
             float viewW = static_cast<float>(m_width) * (96.0f / m_dpi);
             float viewH = static_cast<float>(m_height) * (96.0f / m_dpi);
-            m_ui.render(m_d2dCtx.Get(), m_state, m_icons, tel, viewW, viewH);
+            m_ui.render(m_d2dCtx.Get(), m_state, tel, viewW, viewH);
             HRESULT hr = m_swapChain->Present(1, 0);
             if (SUCCEEDED(hr)) {
                 m_latencyTokenConsumed = false;
@@ -501,7 +422,13 @@ void OverlayWindow::threadMain() {
             Sleep(16);
         }
         if (m_bridge && now - lastPinsPublished >= std::chrono::milliseconds(m_state.nativeMap.active ? 100 : 300)) {
-            publishNativePins(m_state, *m_bridge, tel, canDraw);
+            if (m_state.nativeMap.active && !m_state.nativeMap.inInterior) {
+                lastOutdoorView = m_state.nativeMap;
+                lastOutdoorSeen = now;
+            }
+            const auto& targetView = lastOutdoorView.active && now - lastOutdoorSeen <= std::chrono::seconds(15)
+                ? lastOutdoorView : m_state.nativeMap;
+            publishNativePins(m_state, *m_bridge, tel, targetView);
             lastPinsPublished = now;
         }
     }

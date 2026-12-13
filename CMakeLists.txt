@@ -18,7 +18,7 @@ add_library(LeonidaNativeMap SHARED
     native-overlay/src/native_map_cam.cpp
     native-overlay/src/config.cpp
     native-overlay/src/map_data.cpp
-    native-overlay/src/tile_manager.cpp
+    native-overlay/src/native_markers.cpp
     native-overlay/src/input_controller.cpp
     native-overlay/src/ui_renderer.cpp
     native-overlay/src/overlay_window.cpp
@@ -53,7 +53,7 @@ add_executable(leonida_native_verify
     native-overlay/src/native_map_cam.cpp
     native-overlay/src/config.cpp
     native-overlay/src/map_data.cpp
-    native-overlay/src/tile_manager.cpp
+    native-overlay/src/native_markers.cpp
     native-overlay/src/ui_renderer.cpp
 )
 target_compile_definitions(leonida_native_verify PRIVATE

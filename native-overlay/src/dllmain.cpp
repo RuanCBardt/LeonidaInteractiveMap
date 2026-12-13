@@ -88,7 +88,7 @@ public:
                 continue;
             }
             m_retryAt.erase(pin.id);
-            if (pin.sprite) setBlipSprite(handle, pin.sprite);
+            setBlipSprite(handle, pin.sprite);
             setBlipScale(handle, pin.scale);
             m_live.emplace(pin.id, LivePin{pin, handle});
             changed = true;
@@ -163,10 +163,11 @@ void scriptMain() {
     g_bridge.nativePinsAvailable.store(nativePins);
 
     auto dataDir = resolvePluginDataDir(g_module);
-    vh::log("Initializing LeonidaNativeMap v1.0 (base=0x%llX build=%u data=%s)",
+    vh::log("Initializing LeonidaNativeMap v1.1 (native sprites only, base=0x%llX build=%u data=%s)",
             reinterpret_cast<unsigned long long>(g_bridge.gameBase),
             g_bridge.gameVersion,
             dataDir.string().c_str());
+    vh::log("Native map blips available: %d", nativePins ? 1 : 0);
     g_overlay.start(g_module, dataDir, &g_bridge);
 
     bool hasCamRot = vh::nativeAvailable(ID_GET_GAMEPLAY_CAM_ROT);

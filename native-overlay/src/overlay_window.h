@@ -12,7 +12,6 @@
 #include "input_controller.h"
 #include "native_map_cam.h"
 #include "shared_state.h"
-#include "tile_manager.h"
 #include "ui_renderer.h"
 
 namespace lmap {
@@ -69,7 +68,6 @@ private:
 
     OverlayAppState m_state;
     NativeMapCamReader m_mapCam;
-    IconAtlasManager m_icons;
     UiRenderer m_ui;
     InputController m_input;
 
