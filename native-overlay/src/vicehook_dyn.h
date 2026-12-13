@@ -144,6 +144,12 @@ constexpr uint64_t ID_GET_GROUND_Z_AND_NORMAL           = 0x9CE61954D5D63565ull;
 constexpr uint64_t ID_IS_WAYPOINT_ACTIVE                = 0x3954A11BDFD4E440ull;
 constexpr uint64_t ID_GET_WAYPOINT_COORDS               = 0x3C0878C4D64CF2F8ull;
 constexpr uint64_t ID_SET_WAYPOINT_OFF                  = 0xFDF2CBC60573BE17ull;
+constexpr uint64_t ID_SET_NEW_WAYPOINT_AT_COORD         = 0x43D5F41AED047FF0ull;
+constexpr uint64_t ID_BLIP_ADD_FOR_COORDS               = 0x09692FFDAAB262ACull;
+constexpr uint64_t ID_SET_BLIP_SPRITE                   = 0xF812ADA38B08B2CDull;
+constexpr uint64_t ID_SET_BLIP_SCALE                    = 0x84D05DA82C78BBE9ull;
+constexpr uint64_t ID_DOES_BLIP_EXIST                   = 0xBF7F4C4E327D05E8ull;
+constexpr uint64_t ID_REMOVE_BLIP                       = 0xB8555AB50D3C3625ull;
 constexpr uint64_t ID_IS_SCREEN_FADED_OUT               = 0x20D007B80AB8D37Full;
 
 inline Ped playerPedId() { return invoke<Ped>(ID_PLAYER_PED_ID); }
@@ -165,6 +171,18 @@ inline BOOL getGroundZAndNormal(Vector3 pos, float* outZ, Vector3* outNormal) {
 }
 inline BOOL isWaypointActive() { return invoke<BOOL>(ID_IS_WAYPOINT_ACTIVE); }
 inline Vector3 getWaypointCoords() { return invoke<Vector3>(ID_GET_WAYPOINT_COORDS); }
+inline void setWaypointAtCoord(float x, float y, float z) {
+    // GTA VI 1.0.2.1 expects four separate script cells.
+    invoke<void>(ID_SET_NEW_WAYPOINT_AT_COORD, x, y, z, 0);
+}
+inline int addBlipForCoords(Hash style, Vector3 pos) { return invoke<int>(ID_BLIP_ADD_FOR_COORDS, style, pos); }
+inline bool doesBlipExist(int id) { return invoke<bool>(ID_DOES_BLIP_EXIST, id); }
+inline void setBlipSprite(int id, Hash sprite) { invoke<void>(ID_SET_BLIP_SPRITE, id, sprite, FALSE); }
+inline void setBlipScale(int id, float scale) { invoke<void>(ID_SET_BLIP_SCALE, id, scale); }
+inline void removeBlip(int id) {
+    alignas(16) uint64_t handle[2] = {static_cast<uint32_t>(id), 0};
+    invoke<void>(ID_REMOVE_BLIP, reinterpret_cast<uintptr_t>(handle));
+}
 inline BOOL isScreenFadedOut() { return invoke<BOOL>(ID_IS_SCREEN_FADED_OUT); }
 }  // namespace natives
 

@@ -57,7 +57,7 @@ void Config::parseKeys() {
     menuKey          = parseKeyName(menuKeyName, 'N');
     overlayToggleKey = parseKeyName(overlayToggleKeyName, 'O');
     quickCollectKey  = parseKeyName(quickCollectKeyName, 'C');
-    quickTeleportKey = parseKeyName(quickTeleportKeyName, 'G');
+    quickWaypointKey = parseKeyName(quickWaypointKeyName, 'G');
 }
 
 bool Config::load(const std::filesystem::path& iniPath) {
@@ -79,7 +79,7 @@ bool Config::load(const std::filesystem::path& iniPath) {
         if (k == "menu_key") menuKeyName = v;
         else if (k == "overlay_toggle_key") overlayToggleKeyName = v;
         else if (k == "quick_collect_key") quickCollectKeyName = v;
-        else if (k == "quick_teleport_key") quickTeleportKeyName = v;
+        else if (k == "quick_waypoint_key") quickWaypointKeyName = v;
         else if (k == "ui_language" || k == "language") {
             std::string l = toLower(v);
             if (l == "en" || l == "english") uiLanguage = UiLanguage::En;
@@ -95,6 +95,8 @@ bool Config::load(const std::filesystem::path& iniPath) {
             showDetailOnHover = parseBool(v, true);
         } else if (k == "hide_collected") {
             hideCollected = parseBool(v, false);
+        } else if (k == "use_native_pins") {
+            useNativePins = parseBool(v, true);
         } else if (k == "show_nearby_hud") {
             showNearbyHud = parseBool(v, false);
         } else if (k == "show_map_banner") {
@@ -143,7 +145,7 @@ bool Config::save(const std::filesystem::path& iniPath) const {
     f << "menu_key=" << menuKeyName << "\n";
     f << "overlay_toggle_key=" << overlayToggleKeyName << "\n";
     f << "quick_collect_key=" << quickCollectKeyName << "\n";
-    f << "quick_teleport_key=" << quickTeleportKeyName << "\n\n";
+    f << "quick_waypoint_key=" << quickWaypointKeyName << "\n\n";
 
     f << "[overlay]\n";
     f << "ui_language=" << (uiLanguage == UiLanguage::En ? "en" : "zh") << "\n";
@@ -151,6 +153,7 @@ bool Config::save(const std::filesystem::path& iniPath) const {
     f << "overlay_enabled=" << (overlayEnabled ? 1 : 0) << "\n";
     f << "show_detail_on_hover=" << (showDetailOnHover ? 1 : 0) << "\n";
     f << "hide_collected=" << (hideCollected ? 1 : 0) << "\n";
+    f << "use_native_pins=" << (useNativePins ? 1 : 0) << "\n";
     f << "show_nearby_hud=" << (showNearbyHud ? 1 : 0) << "\n";
     f << "show_map_banner=" << (showMapBanner ? 1 : 0) << "\n";
     f << "icon_scale=" << iconScale << "\n";
@@ -173,21 +176,27 @@ bool ProgressStore::load(const std::filesystem::path& jsonPath) {
     std::ostringstream ss;
     ss << f.rdbuf();
     Json root;
-    if (!Json::parse(ss.str(), root)) return false;
-    collected.clear();
-    if (auto* arr = root.get("collected"); arr && arr->isArray()) {
-        for (const auto& el : arr->arr) {
-            if (el.isString()) collected.insert(el.str);
-        }
+    if (f.bad() || !Json::parse(ss.str(), root) || !root.isObject()) return false;
+    const auto* entries = root.get("collected");
+    if (!entries || !entries->isArray()) return false;
+    std::unordered_set<std::string> loaded;
+    for (const auto& entry : entries->arr) {
+        if (!entry.isString()) return false;
+        loaded.insert(entry.str);
     }
+    collected.swap(loaded);
     return true;
 }
 
 bool ProgressStore::save(const std::filesystem::path& jsonPath) const {
     std::error_code ec;
-    std::filesystem::create_directories(jsonPath.parent_path(), ec);
-    std::ofstream f(jsonPath, std::ios::binary);
-    if (!f.is_open()) return false;
+    auto dir = jsonPath.parent_path();
+    if (dir.empty()) dir = L".";
+    std::filesystem::create_directories(dir, ec);
+    if (ec) return false;
+    wchar_t tempName[MAX_PATH]{};
+    if (!GetTempFileNameW(dir.c_str(), L"LMP", 0, tempName)) return false;
+    std::ofstream f(std::filesystem::path(tempName), std::ios::binary | std::ios::trunc);
     f << "{\"collected\":[";
     bool first = true;
     for (const auto& k : collected) {
@@ -196,7 +205,12 @@ bool ProgressStore::save(const std::filesystem::path& jsonPath) const {
         f << Json::escape(k);
     }
     f << "]}";
-    return true;
+    f.close();
+    if (f && MoveFileExW(tempName, jsonPath.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return true;
+    }
+    DeleteFileW(tempName);
+    return false;
 }
 
 }  // namespace lmap

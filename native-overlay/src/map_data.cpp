@@ -273,23 +273,28 @@ void Dataset::queryRect(double minTx, double minTy, double maxTx, double maxTy, 
 
 bool MapDataStore::loadAll(const std::filesystem::path& baseDir) {
     progressPath = baseDir / "progress.json";
-    progress.load(progressPath);
+    std::error_code ec;
+    if (std::filesystem::exists(progressPath, ec) && !progress.load(progressPath)) {
+        vh::log("Could not load progress: %s", progressPath.string().c_str());
+    }
     bool ok1 = gamersky.loadFromJson(baseDir / "data" / "gamersky.json", MapSource::Gamersky, progress);
     bool ok2 = mapgenie.loadFromJson(baseDir / "data" / "mapgenie.json", MapSource::MapGenie, progress);
     return ok1 || ok2;
 }
 
-bool MapDataStore::toggleCollected(const MarkerRef& ref) {
+std::optional<bool> MapDataStore::toggleCollected(const MarkerRef& ref) {
     const Marker* m = getMarker(ref);
-    if (!m) return false;
-    bool nowCollected = progress.toggle(m->progressKey);
-    auto& ds = datasetFor(ref.source);
-    if (m->catIndex >= 0 && m->catIndex < static_cast<int>(ds.categories.size())) {
-        ds.categories[m->catIndex].collectedCount += nowCollected ? 1 : -1;
-        if (ds.categories[m->catIndex].collectedCount < 0) ds.categories[m->catIndex].collectedCount = 0;
-    }
+    if (!m) return std::nullopt;
     std::lock_guard<std::mutex> lk(m_saveMtx);
-    progress.save(progressPath);
+    ProgressStore updated;
+    std::error_code ec;
+    const bool exists = std::filesystem::exists(progressPath, ec);
+    if (ec || (exists && !updated.load(progressPath))) return std::nullopt;
+    const bool nowCollected = updated.toggle(m->progressKey);
+    if (!updated.save(progressPath)) return std::nullopt;
+    progress = std::move(updated);
+    gamersky.recountCollected(progress);
+    mapgenie.recountCollected(progress);
     return nowCollected;
 }
 

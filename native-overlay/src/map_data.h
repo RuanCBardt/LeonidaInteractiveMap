@@ -1,4 +1,5 @@
 #pragma once
+#include <optional>
 #include <cstdint>
 #include <filesystem>
 #include <mutex>
@@ -96,7 +97,7 @@ public:
     std::filesystem::path progressPath;
 
     bool loadAll(const std::filesystem::path& baseDir);
-    bool toggleCollected(const MarkerRef& ref);
+    std::optional<bool> toggleCollected(const MarkerRef& ref);
     bool isCollected(const MarkerRef& ref) const;
 
     const Dataset& datasetFor(MapSource src) const {

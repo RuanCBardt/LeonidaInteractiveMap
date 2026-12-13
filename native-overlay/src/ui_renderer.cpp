@@ -173,9 +173,9 @@ void UiRenderer::renderMarkerIcon(ID2D1DeviceContext* dc, IconAtlasManager& icon
     if (collected) {
         float bx = x + radius * 0.72f;
         float by = y - radius * 0.72f;
-        m_brush->SetColor(rgba(0x28D17C, 0.96f * alpha));
+        m_brush->SetColor(rgba(0x28D17C, 0.96f * effAlpha));
         dc->FillEllipse(D2D1::Ellipse(D2D1::Point2F(bx, by), 4.4f, 4.4f), m_brush.Get());
-        m_brush->SetColor(rgba(0xFFFFFF, 0.96f * alpha));
+        m_brush->SetColor(rgba(0xFFFFFF, 0.96f * effAlpha));
         dc->DrawLine(D2D1::Point2F(bx - 2.0f, by), D2D1::Point2F(bx - 0.3f, by + 1.7f), m_brush.Get(), 1.4f);
         dc->DrawLine(D2D1::Point2F(bx - 0.3f, by + 1.7f), D2D1::Point2F(bx + 2.3f, by - 1.7f), m_brush.Get(), 1.4f);
     }
@@ -215,6 +215,7 @@ void UiRenderer::renderNativeMapPins(ID2D1DeviceContext* dc, OverlayAppState& st
             MarkerRef ref{ds.source, i};
             st.visiblePins.push_back({ref, sx, sy, coll});
 
+            if (st.registeredPins.contains(pinId(ref))) continue;
             if (ref == st.hoveredMarker || ref == st.pinnedMarker) continue;  // draw highlighted on top later
             const Category* cat = (m.catIndex >= 0) ? &ds.categories[m.catIndex] : nullptr;
             renderMarkerIcon(dc, icons, ds.source, cat, sx, sy, baseR, coll, false, alpha);
@@ -225,15 +226,17 @@ void UiRenderer::renderNativeMapPins(ID2D1DeviceContext* dc, OverlayAppState& st
     if (st.cfg.source == MapSource::MapGenie || st.cfg.source == MapSource::Both) projectDataset(st.data.mapgenie);
 
     // Draw Hovered marker & tooltip on top
-    if (st.hoveredMarker.valid() && st.hoveredMarker != st.pinnedMarker) {
+    if (st.markerShown(st.hoveredMarker) && st.hoveredMarker != st.pinnedMarker) {
         if (const Marker* m = st.data.getMarker(st.hoveredMarker)) {
             double wx = 0, wy = 0;
             st.markerWorldPos(*m, wx, wy);
             float sx = 0, sy = 0;
             if (st.nativeMap.projectWorldToDip(wx, wy, st.viewW, st.viewH, sx, sy)) {
                 const Category* cat = st.data.getCategory(st.hoveredMarker);
-                renderMarkerIcon(dc, icons, st.hoveredMarker.source, cat, sx, sy, baseR + 2.0f,
-                                 st.data.progress.isCollected(m->progressKey), true, 1.0f);
+                if (!st.registeredPins.contains(pinId(st.hoveredMarker))) {
+                    renderMarkerIcon(dc, icons, st.hoveredMarker.source, cat, sx, sy, baseR + 2.0f,
+                                     st.data.progress.isCollected(m->progressKey), true, 1.0f);
+                }
 
                 std::wstring tip = m->wtitle;
                 if (cat && !cat->wname.empty()) tip = L"[" + cat->wname + L"] " + tip;
@@ -250,7 +253,7 @@ void UiRenderer::renderNativeMapPins(ID2D1DeviceContext* dc, OverlayAppState& st
     }
 
     // Draw Pinned / Searched marker with pulsing neon beacon (or edge pointer if currently off-screen!)
-    if (st.pinnedMarker.valid()) {
+    if (st.markerShown(st.pinnedMarker)) {
         if (const Marker* m = st.data.getMarker(st.pinnedMarker)) {
             double wx = 0, wy = 0;
             st.markerWorldPos(*m, wx, wy);
@@ -263,8 +266,10 @@ void UiRenderer::renderNativeMapPins(ID2D1DeviceContext* dc, OverlayAppState& st
                     dc->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(sx, sy), baseR + 10.0f + pulse * 8.0f, baseR + 10.0f + pulse * 8.0f),
                                     m_brush.Get(), 2.2f);
                     const Category* cat = st.data.getCategory(st.pinnedMarker);
-                    renderMarkerIcon(dc, icons, st.pinnedMarker.source, cat, sx, sy, baseR + 3.0f,
-                                     st.data.progress.isCollected(m->progressKey), true, 1.0f);
+                    if (!st.registeredPins.contains(pinId(st.pinnedMarker))) {
+                        renderMarkerIcon(dc, icons, st.pinnedMarker.source, cat, sx, sy, baseR + 3.0f,
+                                         st.data.progress.isCollected(m->progressKey), true, 1.0f);
+                    }
                 } else {
                     // Clamped directional edge indicator pointing toward off-screen pinned target
                     float ex = std::clamp(sx, 36.0f, st.viewW - 36.0f);
@@ -420,7 +425,7 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
         pbtn(0, BTN_PRESET_CORE,    tr(st, L"Core",   L"核心收集"), false, 0xFF4DA6);
         pbtn(1, BTN_PRESET_ALL,     tr(st, L"All",    L"全选"),     false, 0x38D9A9);
         pbtn(2, BTN_PRESET_NONE,    tr(st, L"None",   L"清空"),     false, 0xFF6B6B);
-        pbtn(3, BTN_HIDE_COLLECTED, tr(st, L"Unseen", L"隐已收集"), st.cfg.hideCollected, 0xFFAA3B);
+        pbtn(3, BTN_HIDE_COLLECTED, tr(st, L"Hide Collected", L"隐已收集"), st.cfg.hideCollected, 0xFFAA3B);
         y += 32.0f;
     } else if (st.activeTab == MenuTab::Search) {
         // Search box
@@ -578,6 +583,9 @@ void UiRenderer::renderControlMenu(ID2D1DeviceContext* dc, OverlayAppState& st, 
                 case SET_HIDE_COLLECTED:
                     name = tr(st, L"Hide Collected Markers", L"隐藏已收集的点位");
                     on = st.cfg.hideCollected; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
+                case SET_USE_NATIVE_PINS:
+                    name = tr(st, L"Use game blips when available", L"可用时使用游戏图标");
+                    on = st.cfg.useNativePins; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
                 case SET_SHOW_BANNER:
                     name = tr(st, L"Top Status Banner on Map", L"原生地图顶部状态提示条");
                     on = st.cfg.showMapBanner; val = on ? tr(st, L"ON", L"开启") : tr(st, L"OFF", L"关闭"); break;
@@ -737,8 +745,7 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
     D2D1_RECT_F descClip = D2D1::RectF(x0, y, x1, st.detailRect.bottom - bottomReserved - 8.0f);
     dc->PushAxisAlignedClip(descClip, D2D1_ANTIALIAS_MODE_ALIASED);
     std::wstring body = m->wdesc.empty()
-        ? tr(st, L"(No extra guide text for this marker. You can mark collected or teleport below.)",
-                 L"（该点位暂无文字攻略，可直接标记已收集或传送）")
+        ? tr(st, L"No guide text for this marker.", L"该点位暂无文字攻略。")
         : m->wdesc;
     m_brush->SetColor(m->wdesc.empty() ? rgba(0x7083A3, 0.90f) : rgba(0xDCE8F8, 0.96f));
     dc->DrawText(body.c_str(), static_cast<UINT32>(body.size()), m_fontDesc.Get(),
@@ -755,9 +762,11 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
                        coll ? tr(st, L"✓ Collected (C)", L"✓ 已收集 (C)")
                             : tr(st, L"○ Mark Collected (C)", L"○ 标记收集 (C)"),
                        coll, ptIn(collR, st.mouseX, st.mouseY), 0x38D9A9);
-        drawPillButton(dc, st, BTN_DETAIL_TELEPORT, tpR,
-                       tr(st, L"⚡ Teleport Here (G)", L"⚡ 传送到此处 (G)"),
-                       true, ptIn(tpR, st.mouseX, st.mouseY), 0xFF4DA6);
+        if (st.nativeMap.active) {
+            drawPillButton(dc, st, BTN_DETAIL_WAYPOINT, tpR,
+                           tr(st, L"Set GPS Waypoint", L"设置 GPS 导航点"),
+                           false, ptIn(tpR, st.mouseX, st.mouseY), 0xFF4DA6);
+        }
 
         float by2 = by1 + 38.0f;
         D2D1_RECT_F calR = D2D1::RectF(x0, by2, x1, by2 + 26.0f);
@@ -772,13 +781,13 @@ void UiRenderer::renderDetailCard(ID2D1DeviceContext* dc, OverlayAppState& st, I
         dc->FillRoundedRectangle(D2D1::RoundedRect(hr, 5.0f, 5.0f), m_brush.Get());
         wchar_t qh[128];
         if (isEn(st)) {
-            std::swprintf(qh, 128, L"[%s] Toggle Collected   ·   [%s] Teleport",
+            std::swprintf(qh, 128, L"[%s] Toggle Collected   ·   [%s] GPS Waypoint",
                           MapDataStore::utf8ToWide(st.cfg.quickCollectKeyName).c_str(),
-                          MapDataStore::utf8ToWide(st.cfg.quickTeleportKeyName).c_str());
+                          MapDataStore::utf8ToWide(st.cfg.quickWaypointKeyName).c_str());
         } else {
-            std::swprintf(qh, 128, L"[%s] 标记已收集   ·   [%s] 传送",
+            std::swprintf(qh, 128, L"[%s] 标记已收集   ·   [%s] GPS 导航点",
                           MapDataStore::utf8ToWide(st.cfg.quickCollectKeyName).c_str(),
-                          MapDataStore::utf8ToWide(st.cfg.quickTeleportKeyName).c_str());
+                          MapDataStore::utf8ToWide(st.cfg.quickWaypointKeyName).c_str());
         }
         m_brush->SetColor(rgba(0x38E8FF, 0.96f));
         dc->DrawText(qh, static_cast<UINT32>(std::wcslen(qh)), m_fontSmallCenter.Get(), hr, m_brush.Get());

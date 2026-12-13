@@ -34,10 +34,13 @@ target_compile_definitions(LeonidaNativeMap PRIVATE
 if (MSVC)
     target_compile_options(LeonidaNativeMap PRIVATE
         /utf-8 /W4 /wd4100 /wd4244 /wd4267 /wd4996 /EHsc
-        $<$<CONFIG:Release>:/O2 /GL /MT>
+        $<$<CONFIG:Release>:/O2>
+        $<$<CONFIG:Release>:/GL>
     )
     target_link_options(LeonidaNativeMap PRIVATE
-        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
+        $<$<CONFIG:Release>:/LTCG>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF>
     )
 endif()
 target_link_libraries(LeonidaNativeMap PRIVATE
@@ -88,10 +91,13 @@ target_compile_definitions(LeonidaMap PRIVATE
 if (MSVC)
     target_compile_options(LeonidaMap PRIVATE
         /utf-8 /W4 /wd4100 /wd4244 /wd4267 /wd4996 /EHsc
-        $<$<CONFIG:Release>:/O2 /GL /MT>
+        $<$<CONFIG:Release>:/O2>
+        $<$<CONFIG:Release>:/GL>
     )
     target_link_options(LeonidaMap PRIVATE
-        $<$<CONFIG:Release>:/LTCG /OPT:REF /OPT:ICF>
+        $<$<CONFIG:Release>:/LTCG>
+        $<$<CONFIG:Release>:/OPT:REF>
+        $<$<CONFIG:Release>:/OPT:ICF>
     )
 endif()
 target_link_libraries(LeonidaMap PRIVATE

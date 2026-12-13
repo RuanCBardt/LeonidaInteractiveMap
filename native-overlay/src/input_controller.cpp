@@ -1,5 +1,4 @@
 #include "input_controller.h"
-#include "vicehook_dyn.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -58,26 +57,34 @@ void InputController::nudgeSyncDelay(OverlayAppState& st, int steps) {
 }
 
 void InputController::performQuickCollect(OverlayAppState& st) {
-    MarkerRef target = st.activeDetailMarker();
+    MarkerRef target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
     if (!target.valid()) return;
-    bool nowC = st.data.toggleCollected(target);
+    auto collected = st.data.toggleCollected(target);
+    if (!collected) {
+        st.showToast(tr(st, L"Could not save collection progress", L"无法保存收集进度"));
+        return;
+    }
+    st.searchDirty = true;
+    if (*collected && st.cfg.hideCollected) {
+        if (st.hoveredMarker == target) st.hoveredMarker = {};
+        if (st.pinnedMarker == target) st.pinnedMarker = {};
+    }
     const Marker* m = st.data.getMarker(target);
-    std::wstring prefix = nowC ? tr(st, L"✓ Collected: ", L"✓ 已标记收集: ")
-                               : tr(st, L"Unmarked: ", L"已取消收集: ");
+    std::wstring prefix = *collected ? tr(st, L"✓ Collected: ", L"✓ 已标记收集: ")
+                                    : tr(st, L"Unmarked: ", L"已取消收集: ");
     std::wstring msg = prefix + (m ? m->wtitle : L"");
     st.showToast(msg, 2.2);
-    vh::notify(MapDataStore::wideToUtf8(msg));
 }
 
-void InputController::performQuickTeleport(OverlayAppState& st, SharedBridge& bridge) {
-    MarkerRef target = st.activeDetailMarker();
-    if (!target.valid()) return;
+void InputController::performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge) {
+    if (!st.nativeMap.active) return;
+    MarkerRef target = st.menuOpen ? st.activeDetailMarker() : st.actionMarker();
     if (const Marker* m = st.data.getMarker(target)) {
         double wx = 0.0, wy = 0.0;
         st.markerWorldPos(*m, wx, wy);
-        bridge.requestTeleport(wx, wy, m->title);
-        st.showToast(std::wstring(tr(st, L"⚡ Teleporting to: ", L"⚡ 正在传送: ")) + m->wtitle, 2.5);
-        if (st.menuOpen && m_onToggleMenu) m_onToggleMenu(false);
+        if (!std::isfinite(wx) || !std::isfinite(wy)) return;
+        bridge.requestWaypoint({static_cast<float>(wx), static_cast<float>(wy), st.nativeMap.zPlane});
+        st.showToast(tr(st, L"Waypoint requested. GPS updates when the game resumes.", L"已请求设置导航点。恢复游戏后 GPS 更新。"));
     }
 }
 
@@ -149,6 +156,8 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
         case SET_HIDE_COLLECTED:
             st.cfg.hideCollected = !st.cfg.hideCollected;
             st.searchDirty = true;
+            if (!st.markerShown(st.hoveredMarker)) st.hoveredMarker = {};
+            if (!st.markerShown(st.pinnedMarker)) st.pinnedMarker = {};
             st.saveConfig();
             st.showToast(st.cfg.hideCollected
                 ? tr(st, L"Hiding collected markers", L"已隐藏已收集点位")
@@ -180,8 +189,8 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
         case BTN_DETAIL_COLLECT:
             performQuickCollect(st);
             break;
-        case BTN_DETAIL_TELEPORT:
-            performQuickTeleport(st, bridge);
+        case BTN_DETAIL_WAYPOINT:
+            performQuickWaypoint(st, bridge);
             break;
         case BTN_DETAIL_UNPIN:
             st.pinnedMarker = {};
@@ -211,6 +220,10 @@ void InputController::executeButton(OverlayAppState& st, SharedBridge& bridge, c
             break;
         case SET_DETAIL_ON_HOVER:
             st.cfg.showDetailOnHover = !st.cfg.showDetailOnHover;
+            st.saveConfig();
+            break;
+        case SET_USE_NATIVE_PINS:
+            st.cfg.useNativePins = !st.cfg.useNativePins;
             st.saveConfig();
             break;
         case SET_SHOW_BANNER:
@@ -299,11 +312,7 @@ void InputController::activateMenuRow(OverlayAppState& st, SharedBridge& bridge,
             }
             st.pinnedMarker = row.markerRef;
             st.detailScroll = 0.0f;
-            if (isEn(st)) {
-                st.showToast(L"Pinned: " + m->wtitle + L" (view details on right or press G to teleport)", 2.5);
-            } else {
-                st.showToast(L"已锁定点位: " + m->wtitle + L"（可在右侧查看攻略或按 G 传送）", 2.5);
-            }
+            st.showToast(std::wstring(tr(st, L"Pinned: ", L"已锁定点位: ")) + m->wtitle);
         }
     } else if (row.kind == MenuListRow::Kind::SettingItem) {
         executeButton(st, bridge, tel, row.settingId, dir);
@@ -316,8 +325,6 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
     if (st.toastTimer > 0.0) st.toastTimer = std::max(0.0, st.toastTimer - dt);
     if (m_vhDebounceMenu > 0.0) m_vhDebounceMenu = std::max(0.0, m_vhDebounceMenu - dt);
     if (m_vhDebounceOverlay > 0.0) m_vhDebounceOverlay = std::max(0.0, m_vhDebounceOverlay - dt);
-    if (m_vhDebounceCollect > 0.0) m_vhDebounceCollect = std::max(0.0, m_vhDebounceCollect - dt);
-    if (m_vhDebounceTeleport > 0.0) m_vhDebounceTeleport = std::max(0.0, m_vhDebounceTeleport - dt);
     if (m_vhDebounceSync > 0.0) m_vhDebounceSync = std::max(0.0, m_vhDebounceSync - dt);
 
     // 1. Handle keyboard requests queued from ViceHook keyboard handler
@@ -329,13 +336,18 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
         m_vhDebounceOverlay = 0.15;
         executeButton(st, bridge, tel, SET_OVERLAY_ENABLED);
     }
-    if (bridge.quickCollectRequested.exchange(false) && st.nativeMap.active && !st.menuOpen) {
-        m_vhDebounceCollect = 0.15;
-        performQuickCollect(st);
-    }
-    if (bridge.quickTeleportRequested.exchange(false) && st.nativeMap.active && !st.menuOpen) {
-        m_vhDebounceTeleport = 0.15;
-        performQuickTeleport(st, bridge);
+    switch (bridge.waypointStatus.exchange(WaypointStatus::None)) {
+        case WaypointStatus::Set:
+            st.showToast(tr(st, L"GPS waypoint set", L"GPS 导航点已设置"));
+            break;
+        case WaypointStatus::Unavailable:
+            st.showToast(tr(st, L"GPS waypoint is unavailable on this build", L"当前版本不支持设置 GPS 导航点"));
+            break;
+        case WaypointStatus::Unconfirmed:
+            st.showToast(tr(st, L"The game did not confirm the waypoint", L"游戏未确认 GPS 导航点"));
+            break;
+        case WaypointStatus::None:
+            break;
     }
     if (bridge.quickSourceRequested.exchange(false) && st.nativeMap.active && !st.menuOpen) {
         int next = (static_cast<int>(st.cfg.source) + 1) % 3;
@@ -363,7 +375,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
             st.hoveredMarker = picked;
             st.detailScroll = 0.0f;
         }
-    } else if (!st.nativeMap.active) {
+    } else if (!st.menuOpen) {
         st.hoveredMarker = {};
     }
 
@@ -381,11 +393,14 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
         if (keyEdge(st.cfg.overlayToggleKey, m_prevOverlayKey) && m_vhDebounceOverlay <= 0.0) {
             executeButton(st, bridge, tel, SET_OVERLAY_ENABLED);
         }
-        if (st.nativeMap.active && keyEdge(st.cfg.quickCollectKey, m_prevCollectKey) && m_vhDebounceCollect <= 0.0) {
+        if (keyEdge(st.cfg.quickCollectKey, m_prevCollectKey) && st.nativeMap.active && st.cfg.overlayEnabled) {
             performQuickCollect(st);
         }
-        if (st.nativeMap.active && keyEdge(st.cfg.quickTeleportKey, m_prevTeleportKey) && m_vhDebounceTeleport <= 0.0) {
-            performQuickTeleport(st, bridge);
+        if (keyEdge(st.cfg.quickWaypointKey, m_prevWaypointKey) && st.nativeMap.active && st.cfg.overlayEnabled) {
+            performQuickWaypoint(st, bridge);
+        }
+        if (keyEdge('H', m_prevHideCollectedKey) && st.nativeMap.active) {
+            executeButton(st, bridge, tel, BTN_HIDE_COLLECTED);
         }
         if (st.nativeMap.active && keyEdge(VK_OEM_4, m_prevSyncMinusKey) && m_vhDebounceSync <= 0.0) {
             nudgeSyncDelay(st, -1);
@@ -394,7 +409,7 @@ void InputController::updateFrame(OverlayAppState& st, SharedBridge& bridge, con
             nudgeSyncDelay(st, +1);
         }
     } else {
-        m_prevMenuKey = m_prevOverlayKey = m_prevCollectKey = m_prevTeleportKey = false;
+        m_prevMenuKey = m_prevOverlayKey = m_prevCollectKey = m_prevWaypointKey = m_prevHideCollectedKey = false;
         m_prevSyncMinusKey = m_prevSyncPlusKey = false;
     }
 }
@@ -521,10 +536,10 @@ void InputController::onKeyDown(OverlayAppState& st, SharedBridge& bridge, const
         nudgeSyncDelay(st, -1);
     } else if (vk == VK_OEM_6) {
         nudgeSyncDelay(st, +1);
-    } else if (vk == 'C' && st.activeDetailMarker().valid()) {
+    } else if (vk == st.cfg.quickCollectKey) {
         performQuickCollect(st);
-    } else if (vk == 'G' && st.activeDetailMarker().valid()) {
-        performQuickTeleport(st, bridge);
+    } else if (vk == st.cfg.quickWaypointKey) {
+        performQuickWaypoint(st, bridge);
     } else if (vk == 'H') {
         executeButton(st, bridge, tel, BTN_HIDE_COLLECTED);
     }

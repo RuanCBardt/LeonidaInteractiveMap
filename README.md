@@ -1,4 +1,22 @@
-# Leonida Interactive Map Overlay (GTA VI PC / ViceHook)
+# Leonida Interactive Map · mapa do jogo
+
+Esta adaptação funciona no mapa de pausa do GTA VI com ViceHook no Windows. Use a edição `LeonidaNativeMap.asi` com a build Xbox Series `1.0.2.1` (`1794606036`). Abra o mapa com os controles normais do jogo.
+
+| Controle | Ação no mapa |
+| --- | --- |
+| Passe o mouse sobre um ícone e pressione **G** | Define o destino no GPS do jogo. Se o ViceHook suspender os scripts durante a pausa, aplica o pedido ao voltar à partida. |
+| Passe o mouse sobre um ícone e pressione **C** | Marca ou desmarca o ponto como coletado e salva o progresso. |
+| **H** | Alterna a exibição dos pontos coletados. Quando visíveis, os ícones coletados aparecem com 40% da opacidade. |
+| **N** | Abre busca, filtros e configurações. Também é possível selecionar um resultado e clicar em **Set GPS Waypoint**. |
+| **O** | Alterna os marcadores do mod. |
+
+O mod registra até 24 pontos próximos antes de abrir o mapa, para que eles já tenham ícones nativos se o ViceHook pausar a execução dos scripts. Esses pontos também podem aparecer no minimapa. Quando os scripts continuam rodando no mapa de pausa, o limite sobe para 64 pontos visíveis. Os demais são desenhados sobre o mapa de pausa, inclusive os coletados para aplicar a transparência. A opção **Use game blips when available** em **Settings** controla o uso de sprites nativos. Um ícone nativo alterado enquanto os scripts estão suspensos é atualizado quando eles retomam.
+
+Para atualizar uma instalação existente, feche o jogo, guarde uma cópia da edição antiga e deixe apenas `LeonidaNativeMap.asi` ativa na pasta `mods`. A nova edição lê o mesmo `mods/LeonidaMap/progress.json` usado pela anterior. Mantenha a pasta `LeonidaMap` com os dados, ícones e progresso.
+
+A documentação do [ViceHook](https://github.com/0x000NULL/vicehook) e a [referência de chamadas de mapa do VISE](https://github.com/MiguVT/VISE-linux/blob/main/docs/re-deep/cam-hud-streaming-1.0.2.1.md) descrevem as interfaces usadas.
+
+## Leonida Interactive Map Overlay (GTA VI PC / ViceHook)
 
 > **⚠️ Important Notices / 重要声明**
 > - **100% AI-Generated / 全 AI 生成**：This entire project (C++ source code, Direct2D/DirectComposition overlay, data sync pipeline, UI, and documentation) was **generated entirely by AI**.
@@ -66,7 +84,8 @@ This repository provides **two independent `.asi` editions** that share the exac
 | `N` | Toggle left-side Control Menu (Filters / Search / Settings) | 打开 / 关闭左侧悬浮控制菜单 |
 | `O` | Toggle all overlay markers ON / OFF | 一键显示 / 隐藏所有叠加点位 |
 | `C` | Mark / unmark hovered or pinned marker as Collected | 标记 / 取消当前点位「已收集」 |
-| `G` | Safe ground-probed teleport to hovered or pinned marker | 安全传送至当前悬停或锁定点位 |
+| `G` | Set the game's GPS waypoint to the hovered or pinned marker | 将导航点设到当前悬停或锁定点位 |
+| `H` | Toggle collected marker visibility | 显示或隐藏已收集点位 |
 | `Tab` | Cycle data source (Gamersky ZH → MapGenie EN → Merged) | 切换数据源（游民中文 / MapGenie 英文 / 双源合并） |
 | `[` / `]` | Live-tune motion-sync delay (`-5ms` / `+5ms`, auto-saved) | 实时微调移动同步延迟（点位超前按 `]`，落后按 `[`） |
 | `Esc` / Click map | Close Control Menu and return focus to game map | 关闭控制菜单并交还焦点给游戏地图 |

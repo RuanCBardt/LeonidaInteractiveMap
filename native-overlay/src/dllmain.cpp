@@ -1,9 +1,10 @@
 #include <windows.h>
 #include <atomic>
 #include <cmath>
-#include <cstdio>
+#include <algorithm>
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include "overlay_window.h"
 #include "shared_state.h"
 #include "vicehook_dyn.h"
@@ -33,11 +34,7 @@ void onViceHookKey(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExte
         g_bridge.toggleOverlayRequested.store(true, std::memory_order_release);
     } else if (g_bridge.nativeMapOpen.load(std::memory_order_relaxed) &&
                !g_bridge.menuOpen.load(std::memory_order_relaxed)) {
-        if (cfg.quickCollectKey != 0 && key == cfg.quickCollectKey) {
-            g_bridge.quickCollectRequested.store(true, std::memory_order_release);
-        } else if (cfg.quickTeleportKey != 0 && key == cfg.quickTeleportKey) {
-            g_bridge.quickTeleportRequested.store(true, std::memory_order_release);
-        } else if (key == VK_TAB) {
+        if (key == VK_TAB) {
             g_bridge.quickSourceRequested.store(true, std::memory_order_release);
         } else if (key == VK_OEM_4) {
             g_bridge.syncDelayNudge.fetch_sub(1, std::memory_order_relaxed);
@@ -47,66 +44,111 @@ void onViceHookKey(DWORD key, WORD /*repeats*/, BYTE /*scanCode*/, BOOL /*isExte
     }
 }
 
-void executeSafeTeleport(const lmap::TeleportRequest& req) {
-    using namespace vh::natives;
-    bool en = (g_overlay.config().uiLanguage == lmap::UiLanguage::En);
-    vh::Ped ped = playerPedId();
-    if (!ped.valid() || !doesEntityExist(ped)) {
-        vh::notify(en ? "LeonidaNativeMap: Cannot teleport (player ped not ready)"
-                      : "LeonidaNativeMap: 无法传送（未检测到玩家角色）");
-        return;
+class GameMapPins {
+public:
+    bool available() const {
+        using namespace vh::natives;
+        return vh::nativeAvailable(ID_BLIP_ADD_FOR_COORDS) &&
+               vh::nativeAvailable(ID_DOES_BLIP_EXIST) && vh::nativeAvailable(ID_REMOVE_BLIP) &&
+               vh::nativeAvailable(ID_SET_BLIP_SCALE) && vh::nativeAvailable(ID_SET_BLIP_SPRITE);
     }
 
-    vh::Entity target = ped;
-    if (isPedSittingInAnyVehicle(ped)) {
-        vh::Vehicle veh = getVehiclePedIsUsing(ped, FALSE);
-        if (veh.valid() && doesEntityExist(veh)) {
-            target = veh;
-        }
-    }
-
-    float x = static_cast<float>(req.wx);
-    float y = static_cast<float>(req.wy);
-
-    vh::Vector3 holdPos{x, y, 45.0f, 0.0f};
-    freezeEntityPosition(target, TRUE);
-    requestCollisionAtCoord(holdPos);
-    setEntityCoordsNoOffset(target, holdPos, FALSE, FALSE, FALSE, 0.0f);
-
-    float groundZ = 0.0f;
-    bool foundGround = false;
-    DWORD startTick = GetTickCount();
-    const float probeHeights[] = {600.0f, 350.0f, 180.0f, 90.0f, 45.0f, 20.0f, 5.0f};
-
-    for (int frame = 0; frame < 95 && !g_bridge.shutdownRequested.load(); ++frame) {
-        vh::wait(0);
-        requestCollisionAtCoord(holdPos);
-        for (float hz : probeHeights) {
-            float gz = 0.0f;
-            vh::Vector3 normal{};
-            vh::Vector3 probe{x, y, hz, 0.0f};
-            if (getGroundZAndNormal(probe, &gz, &normal) && std::isfinite(gz) && gz > -20.0f && gz < 1200.0f) {
-                groundZ = gz;
-                foundGround = true;
-                break;
+    void update(bool clear = false) {
+        using namespace vh::natives;
+        {
+            std::lock_guard lock(g_bridge.mapMtx);
+            if (clear) {
+                m_desired.clear();
+                m_revision = 0;
+            } else if (m_revision != g_bridge.pinRevision) {
+                m_desired = g_bridge.desiredPins;
+                m_revision = g_bridge.pinRevision;
             }
         }
-        if (foundGround && (hasCollisionLoadedAroundEntity(target) || frame >= 18)) break;
-        if (GetTickCount() - startTick > 2200) break;
+
+        bool changed = false;
+        for (auto it = m_live.begin(); it != m_live.end();) {
+            if (std::ranges::find(m_desired, it->second.pin) != m_desired.end()) {
+                ++it;
+                continue;
+            }
+            removeBlip(it->second.handle);
+            it = m_live.erase(it);
+            changed = true;
+        }
+
+        int attempts = 0;
+        for (const auto& pin : m_desired) {
+            if (m_live.contains(pin.id) || (m_retryAt.contains(pin.id) && m_retryAt[pin.id] > m_tick)) continue;
+            if (++attempts > 12) break;
+            int handle = addBlipForCoords(pin.style, {static_cast<float>(pin.wx), static_cast<float>(pin.wy), 0.0f});
+            if (handle == 0 || handle == -1 || !doesBlipExist(handle)) {
+                if (handle != 0 && handle != -1) removeBlip(handle);
+                m_retryAt[pin.id] = m_tick + 90;
+                continue;
+            }
+            m_retryAt.erase(pin.id);
+            if (pin.sprite) setBlipSprite(handle, pin.sprite);
+            setBlipScale(handle, pin.scale);
+            m_live.emplace(pin.id, LivePin{pin, handle});
+            changed = true;
+        }
+        ++m_tick;
+        if (m_desired.empty()) m_retryAt.clear();
+        if (!changed) return;
+        std::lock_guard lock(g_bridge.mapMtx);
+        g_bridge.registeredPins.clear();
+        for (const auto& [id, pin] : m_live) g_bridge.registeredPins.insert(id);
     }
 
-    float finalZ = foundGround ? (groundZ + 1.2f) : 45.0f;
-    vh::Vector3 finalPos{x, y, finalZ, 0.0f};
-    setEntityCoordsNoOffset(target, finalPos, FALSE, FALSE, FALSE, 0.0f);
-    freezeEntityPosition(target, FALSE);
+private:
+    struct LivePin {
+        lmap::NativePin pin;
+        int handle;
+    };
+    uint64_t m_revision = 0;
+    uint64_t m_tick = 0;
+    std::vector<lmap::NativePin> m_desired;
+    std::unordered_map<uint64_t, LivePin> m_live;
+    std::unordered_map<uint64_t, uint64_t> m_retryAt;
+};
 
-    char msg[256];
-    std::snprintf(msg, sizeof(msg),
-                  en ? "Teleported to %s (%.0f, %.0f, Z=%.1f)"
-                     : "已传送至 %s (%.0f, %.0f, Z=%.1f)",
-                  req.label.c_str(), x, y, finalZ);
-    vh::notify(msg);
-}
+class GameWaypoint {
+public:
+    void update(uint64_t tick) {
+        using namespace vh::natives;
+        if (auto request = g_bridge.takeWaypoint()) {
+            m_target.reset();
+            if (g_bridge.gameVersion != 1794606036u ||
+                !vh::nativeAvailable(ID_SET_NEW_WAYPOINT_AT_COORD) ||
+                !vh::nativeAvailable(ID_GET_WAYPOINT_COORDS) || !vh::nativeAvailable(ID_IS_WAYPOINT_ACTIVE)) {
+                g_bridge.waypointStatus.store(lmap::WaypointStatus::Unavailable);
+                return;
+            }
+            setWaypointAtCoord(request->x, request->y, request->z);
+            m_target = request;
+            m_expires = tick + 60;
+            return;
+        }
+        if (!m_target) return;
+        if (isWaypointActive()) {
+            const vh::Vector3 pos = getWaypointCoords();
+            if (std::hypot(pos.x - m_target->x, pos.y - m_target->y) <= 20.0f) {
+                m_target.reset();
+                g_bridge.waypointStatus.store(lmap::WaypointStatus::Set);
+                return;
+            }
+        }
+        if (tick >= m_expires) {
+            m_target.reset();
+            g_bridge.waypointStatus.store(lmap::WaypointStatus::Unconfirmed);
+        }
+    }
+
+private:
+    std::optional<lmap::WaypointRequest> m_target;
+    uint64_t m_expires = 0;
+};
 
 void scriptMain() {
     using namespace vh::natives;
@@ -114,6 +156,11 @@ void scriptMain() {
 
     g_bridge.gameBase = vh::api().getGameBase ? vh::api().getGameBase() : nullptr;
     g_bridge.gameVersion = vh::api().getGameVersion ? vh::api().getGameVersion() : 0u;
+
+    GameWaypoint waypoint;
+    GameMapPins pins;
+    const bool nativePins = g_bridge.gameVersion == 1794606036u && pins.available();
+    g_bridge.nativePinsAvailable.store(nativePins);
 
     auto dataDir = resolvePluginDataDir(g_module);
     vh::log("Initializing LeonidaNativeMap v1.0 (base=0x%llX build=%u data=%s)",
@@ -137,11 +184,9 @@ void scriptMain() {
             }
         }
 
-        // 2. Process pending teleport request
-        lmap::TeleportRequest tp{};
-        if (g_bridge.takeTeleport(tp)) {
-            executeSafeTeleport(tp);
-        }
+        // ViceHook natives run on the game script fiber.
+        waypoint.update(ticks);
+        if (nativePins) pins.update();
 
         // 3. Read player telemetry
         lmap::PlayerTelemetry tel{};
@@ -166,6 +211,7 @@ void scriptMain() {
         g_bridge.updateTelemetry(tel);
         vh::wait(0);
     }
+    if (nativePins) pins.update(true);
 }
 
 }  // namespace

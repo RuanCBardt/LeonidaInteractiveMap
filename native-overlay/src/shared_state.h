@@ -3,7 +3,10 @@
 #include <atomic>
 #include <cstdint>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace lmap {
 
@@ -20,11 +23,22 @@ struct PlayerTelemetry {
     uint64_t tickCount = 0;
 };
 
-struct TeleportRequest {
-    bool pending = false;
+struct WaypointRequest {
+    float x = 0.0f;
+    float y = 0.0f;
+    float z = 0.0f;
+};
+
+enum class WaypointStatus { None, Set, Unavailable, Unconfirmed };
+
+struct NativePin {
+    uint64_t id = 0;
+    uint32_t style = 0;
+    uint32_t sprite = 0;
+    float scale = 1.0f;
     double wx = 0.0;
     double wy = 0.0;
-    std::string label;
+    bool operator==(const NativePin&) const = default;
 };
 
 struct SharedBridge {
@@ -34,15 +48,18 @@ struct SharedBridge {
     std::mutex telemetryMtx;
     PlayerTelemetry telemetry;
 
-    std::mutex tpMtx;
-    TeleportRequest tpReq;
+    std::mutex mapMtx;
+    std::optional<WaypointRequest> waypointRequest;
+    std::atomic<WaypointStatus> waypointStatus{WaypointStatus::None};
+    std::atomic<bool> nativePinsAvailable{false};
+    std::vector<NativePin> desiredPins;
+    uint64_t pinRevision = 0;
+    std::unordered_set<uint64_t> registeredPins;
 
     std::atomic<bool> menuOpen{false};
     std::atomic<bool> nativeMapOpen{false};
     std::atomic<bool> toggleMenuRequested{false};
     std::atomic<bool> toggleOverlayRequested{false};
-    std::atomic<bool> quickCollectRequested{false};
-    std::atomic<bool> quickTeleportRequested{false};
     std::atomic<bool> quickSourceRequested{false};
     std::atomic<int>  syncDelayNudge{0};  // +/- steps from '[' and ']' hotkeys
     std::atomic<bool> shutdownRequested{false};
@@ -57,20 +74,17 @@ struct SharedBridge {
         return telemetry;
     }
 
-    void requestTeleport(double wx, double wy, const std::string& label) {
-        std::lock_guard<std::mutex> lk(tpMtx);
-        tpReq.pending = true;
-        tpReq.wx = wx;
-        tpReq.wy = wy;
-        tpReq.label = label;
+    void requestWaypoint(WaypointRequest request) {
+        std::lock_guard lock(mapMtx);
+        waypointStatus.store(WaypointStatus::None);
+        waypointRequest = request;
     }
 
-    bool takeTeleport(TeleportRequest& out) {
-        std::lock_guard<std::mutex> lk(tpMtx);
-        if (!tpReq.pending) return false;
-        out = tpReq;
-        tpReq.pending = false;
-        return true;
+    std::optional<WaypointRequest> takeWaypoint() {
+        std::lock_guard lock(mapMtx);
+        auto request = waypointRequest;
+        waypointRequest.reset();
+        return request;
     }
 };
 

@@ -29,11 +29,11 @@ struct Config {
     UINT menuKey          = 'N';     // Open/close Control Menu
     UINT overlayToggleKey = 'O';     // Show/hide markers on native game map
     UINT quickCollectKey  = 'C';     // Toggle collected on hovered marker (on native map)
-    UINT quickTeleportKey = 'G';     // Teleport to hovered marker (on native map)
+    UINT quickWaypointKey = 'G';     // Set the game's GPS to the hovered marker
     std::string menuKeyName          = "N";
     std::string overlayToggleKeyName = "O";
     std::string quickCollectKeyName  = "C";
-    std::string quickTeleportKeyName = "G";
+    std::string quickWaypointKeyName = "G";
 
     // Overlay display & motion-sync settings
     UiLanguage uiLanguage  = detectSystemUiLanguage();
@@ -41,8 +41,9 @@ struct Config {
     bool overlayEnabled    = true;
     bool showDetailOnHover = true;
     bool hideCollected     = false;
+    bool useNativePins     = true;
     bool showNearbyHud     = false;
-    bool showMapBanner     = true;
+    bool showMapBanner     = false;
     float iconScale        = 1.0f;
     float overlayOpacity   = 0.94f;
     float menuOpacity      = 0.94f;

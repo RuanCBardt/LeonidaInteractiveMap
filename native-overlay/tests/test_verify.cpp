@@ -2,13 +2,17 @@
 #include <d3d11.h>
 #include <d2d1_1.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cmath>
+#include <bit>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include "../src/app_state.h"
 #include "../src/native_map_cam.h"
 #include "../src/tile_manager.h"
 #include "../src/ui_renderer.h"
+#include "../src/vicehook_dyn.h"
 
 #define CHECK(expr) do { \
     if (!(expr)) { \
@@ -16,6 +20,11 @@
         return 1; \
     } \
 } while (0)
+
+namespace {
+uint64_t calledNative = 0;
+std::vector<uint64_t> nativeArgs;
+}
 
 int main(int argc, char** argv) {
     SetConsoleOutputCP(CP_UTF8);
@@ -37,7 +46,9 @@ int main(int argc, char** argv) {
     CHECK(cfg.menuKey == 'N');
     CHECK(cfg.overlayToggleKey == 'O');
     CHECK(cfg.quickCollectKey == 'C');
-    CHECK(cfg.quickTeleportKey == 'G');
+    CHECK(cfg.quickWaypointKey == 'G');
+    CHECK(cfg.useNativePins && !cfg.showMapBanner);
+    cfg.hideCollected = true;
     CHECK(cfg.syncDelayMs == 40);
     cfg.syncDelayMs = 55;
     cfg.uiLanguage = lmap::UiLanguage::En;
@@ -47,6 +58,7 @@ int main(int argc, char** argv) {
     CHECK(cfg2.menuKey == 'N');
     CHECK(cfg2.syncDelayMs == 55);
     CHECK(cfg2.uiLanguage == lmap::UiLanguage::En);
+    CHECK(cfg2.hideCollected && cfg2.useNativePins);
     std::filesystem::remove(tmpIni);
     std::printf("[PASS] Config INI, ui_language & sync_delay_ms persistence (KB/M only)\n");
 
@@ -143,6 +155,58 @@ int main(int argc, char** argv) {
     std::printf("[PASS] Datasets loaded: Gamersky=%zu markers, MapGenie=%zu markers\n",
                 st.data.gamersky.markers.size(), st.data.mapgenie.markers.size());
 
+    // Preserve the original on malformed input and round-trip original progress keys.
+    {
+        st.data.progressPath = std::filesystem::temp_directory_path() /
+            (L"leonida-progress-" + std::to_wstring(GetCurrentProcessId()) + L".json");
+        const lmap::MarkerRef ref{lmap::MapSource::MapGenie, 0};
+        const std::string existing = st.data.gamersky.markers.front().progressKey;
+        const std::string unknown = "mg:123456789";
+        {
+            std::ofstream f(st.data.progressPath);
+            f << "{\"collected\":[\"" << existing << "\",\"" << unknown << "\"]}";
+        }
+        CHECK(st.data.toggleCollected(ref) == true);
+        lmap::ProgressStore saved;
+        CHECK(saved.load(st.data.progressPath) && saved.isCollected(existing) && saved.isCollected(unknown));
+        CHECK(saved.isCollected(st.data.getMarker(ref)->progressKey));
+        CHECK(st.data.toggleCollected(ref) == false);
+        CHECK(saved.load(st.data.progressPath) && saved.isCollected(existing) && saved.isCollected(unknown));
+        CHECK(!saved.isCollected(st.data.getMarker(ref)->progressKey));
+        {
+            std::ofstream f(st.data.progressPath);
+            f << "{\"collected\":";
+        }
+        CHECK(!st.data.toggleCollected(ref).has_value());
+        {
+            std::ifstream f(st.data.progressPath);
+            std::string contents;
+            std::getline(f, contents);
+            CHECK(contents == "{\"collected\":");
+        }
+        std::filesystem::remove(st.data.progressPath);
+        st.data.progress.collected.clear();
+        st.data.gamersky.recountCollected(st.data.progress);
+        st.data.mapgenie.recountCollected(st.data.progress);
+        std::printf("[PASS] Existing checklists survive collection changes and invalid JSON is preserved\n");
+    }
+
+    // Verify the ViceHook argument packing without requiring the game process.
+    const vh::Api originalApi = vh::api();
+    vh::api().nativeInit = +[](uint64_t hash) { calledNative = hash; nativeArgs.clear(); };
+    vh::api().nativePush64 = +[](uint64_t arg) { nativeArgs.push_back(arg); };
+    vh::api().nativeCall = +[]() -> uint64_t* { return nullptr; };
+    vh::natives::setWaypointAtCoord(105.0f, -204.0f, 8.0f);
+    CHECK(calledNative == 0x43D5F41AED047FF0ull);
+    CHECK((nativeArgs == std::vector<uint64_t>{std::bit_cast<uint32_t>(105.0f),
+        std::bit_cast<uint32_t>(-204.0f), std::bit_cast<uint32_t>(8.0f), 0}));
+    vh::natives::addBlipForCoords(123, {105.0f, -204.0f, 8.0f});
+    CHECK(calledNative == 0x09692FFDAAB262ACull && nativeArgs.size() == 3);
+    CHECK(nativeArgs[0] == 123 && nativeArgs[1] == (uint64_t{std::bit_cast<uint32_t>(-204.0f)} << 32 |
+        std::bit_cast<uint32_t>(105.0f)) && nativeArgs[2] == std::bit_cast<uint32_t>(8.0f));
+    vh::api() = originalApi;
+    std::printf("[PASS] GPS waypoint and map blip use their expected ViceHook argument cells\n");
+
     // 5. Headless Direct2D + WIC IconAtlas + Native Overlay + 3-Tab Control Menu render test
     Microsoft::WRL::ComPtr<ID3D11Device> d3dDev;
     Microsoft::WRL::ComPtr<ID3D11DeviceContext> d3dCtx;
@@ -189,6 +253,18 @@ int main(int argc, char** argv) {
     ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
     CHECK(!st.visiblePins.empty());
     std::printf("[PASS] Native map projection rendered %zu visible markers in viewport\n", st.visiblePins.size());
+    const lmap::MarkerRef filteredPin = st.visiblePins.front().ref;
+    st.pinnedMarker = filteredPin;
+    st.hoveredMarker = filteredPin;
+    st.data.progress.collected.insert(st.data.getMarker(filteredPin)->progressKey);
+    st.cfg.hideCollected = true;
+    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+    CHECK(!st.activeDetailMarker().valid());
+    CHECK(std::ranges::none_of(st.visiblePins, [&](const auto& pin) { return pin.ref == filteredPin; }));
+    st.cfg.hideCollected = false;
+    ui.render(d2dCtx.Get(), st, icons, tel, 1920.0f, 1080.0f);
+    CHECK(std::ranges::any_of(st.visiblePins, [&](const auto& pin) { return pin.ref == filteredPin && pin.collected; }));
+    std::printf("[PASS] Hide Collected suppresses map pins, hit targets and pinned details\n");
 
     // Test Control Menu across all 3 tabs in BOTH Chinese and English (including language & +/- sync delay buttons)
     st.menuOpen = true;

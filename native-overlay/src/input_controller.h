@@ -30,20 +30,19 @@ private:
     void activateMenuRow(OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, int rowIdx, bool toggleGroupBox, int dir = 1);
     void nudgeSyncDelay(OverlayAppState& st, int steps);
     void performQuickCollect(OverlayAppState& st);
-    void performQuickTeleport(OverlayAppState& st, SharedBridge& bridge);
+    void performQuickWaypoint(OverlayAppState& st, SharedBridge& bridge);
 
     ToggleMenuFn m_onToggleMenu;
 
     bool m_prevMenuKey = false;
     bool m_prevOverlayKey = false;
     bool m_prevCollectKey = false;
-    bool m_prevTeleportKey = false;
+    bool m_prevWaypointKey = false;
+    bool m_prevHideCollectedKey = false;
     bool m_prevSyncMinusKey = false;
     bool m_prevSyncPlusKey = false;
     double m_vhDebounceMenu = 0.0;
     double m_vhDebounceOverlay = 0.0;
-    double m_vhDebounceCollect = 0.0;
-    double m_vhDebounceTeleport = 0.0;
     double m_vhDebounceSync = 0.0;
 };
 

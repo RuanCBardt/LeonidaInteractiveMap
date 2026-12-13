@@ -3,8 +3,102 @@
 #include <windowsx.h>
 #include <algorithm>
 #include <chrono>
+#include <string_view>
 
 namespace lmap {
+
+namespace {
+constexpr uint32_t mapHash(std::string_view name) {
+    uint32_t hash = 0;
+    for (unsigned char c : name) {
+        hash += c;
+        hash += hash << 10;
+        hash ^= hash >> 6;
+    }
+    hash += hash << 3;
+    hash ^= hash >> 11;
+    return hash + (hash << 15);
+}
+
+NativePin makeNativePin(const OverlayAppState& st, MarkerRef ref) {
+    const Marker& marker = *st.data.getMarker(ref);
+    const Category* cat = st.data.getCategory(ref);
+    const std::string name = cat ? MapDataStore::toLowerAscii(cat->name) : "";
+    NativePin pin;
+    pin.id = pinId(ref);
+    pin.style = mapHash("blip_style_activity");
+    pin.scale = 0.8f * st.cfg.iconScale;
+    st.markerWorldPos(marker, pin.wx, pin.wy);
+    if (name.find("safehouse") != std::string::npos || name == "藏身处") {
+        pin.style = mapHash("blip_style_safehouse");
+    } else if (name.find("store") != std::string::npos || name.find("ammu") != std::string::npos) {
+        pin.style = mapHash("blip_style_store");
+    } else if (name == "atm" || name == "bank") {
+        pin.sprite = mapHash("blip_cash");
+    } else if (name.find("vehicle") != std::string::npos || name == "出众载具") {
+        pin.sprite = mapHash("blip_car");
+    } else if (name.find("weapon") != std::string::npos || name == "改款武器") {
+        pin.sprite = mapHash("blip_weapon_pistol");
+    }
+    return pin;
+}
+
+void publishNativePins(const OverlayAppState& st, SharedBridge& bridge, const PlayerTelemetry& tel, bool canDraw) {
+    std::vector<NativePin> desired;
+    if (st.cfg.useNativePins && st.cfg.overlayEnabled && st.nativeMap.supportedBuild &&
+        !st.nativeMap.inInterior && !tel.screenFadedOut && bridge.nativePinsAvailable.load()) {
+        struct Candidate {
+            MarkerRef ref;
+            double distanceSquared;
+        };
+        std::vector<Candidate> candidates;
+        size_t maxPins = 0;
+        if (st.nativeMap.active) {
+            if (!canDraw) return;
+            maxPins = 64;
+            for (const auto& pin : st.visiblePins) {
+                if (pin.collected || pin.sx < 0 || pin.sy < 0 || pin.sx > st.viewW || pin.sy > st.viewH) continue;
+                const double x = pin.sx - st.viewW * 0.5;
+                const double y = pin.sy - st.viewH * 0.5;
+                candidates.push_back({pin.ref, x * x + y * y});
+            }
+        } else if (tel.valid) {
+            // Seed nearby game blips before opening the pause map, which can suspend the script fiber.
+            maxPins = 24;
+            constexpr double nearbyMeters = 1250.0;
+            for (MapSource source : {MapSource::MapGenie, MapSource::Gamersky}) {
+                if (st.cfg.source != MapSource::Both && st.cfg.source != source) continue;
+                const auto& data = st.data.datasetFor(source);
+                for (int i = 0; i < static_cast<int>(data.markers.size()); ++i) {
+                    const Marker& marker = data.markers[i];
+                    if (marker.catIndex >= 0 && !data.categories[marker.catIndex].enabled) continue;
+                    double wx, wy;
+                    st.markerWorldPos(marker, wx, wy);
+                    const double dx = wx - tel.wx, dy = wy - tel.wy;
+                    const double distSq = dx * dx + dy * dy;
+                    if (distSq <= nearbyMeters * nearbyMeters && !st.data.progress.isCollected(marker.progressKey)) {
+                        candidates.push_back({{source, i}, distSq});
+                    }
+                }
+            }
+        }
+        const size_t count = std::min(maxPins, candidates.size());
+        std::partial_sort(candidates.begin(), candidates.begin() + count, candidates.end(),
+            [](const Candidate& a, const Candidate& b) {
+                if (a.distanceSquared != b.distanceSquared) return a.distanceSquared < b.distanceSquared;
+                return pinId(a.ref) < pinId(b.ref);
+            });
+        desired.reserve(count);
+        for (size_t i = 0; i < count; ++i) desired.push_back(makeNativePin(st, candidates[i].ref));
+    }
+
+    std::lock_guard lock(bridge.mapMtx);
+    if (desired != bridge.desiredPins) {
+        bridge.desiredPins = std::move(desired);
+        ++bridge.pinRevision;
+    }
+}
+} // namespace
 
 namespace {
 constexpr wchar_t kOverlayClassName[] = L"LeonidaNativeMapOverlayWndClass";
@@ -351,6 +445,7 @@ void OverlayWindow::threadMain() {
             m_state.cfg.menuKeyName.c_str(), m_state.cfg.overlayToggleKeyName.c_str());
 
     auto lastTime = std::chrono::steady_clock::now();
+    auto lastPinsPublished = lastTime - std::chrono::seconds(1);
     MSG msg{};
     while (m_running.load() && (!m_bridge || !m_bridge->shutdownRequested.load())) {
         // Wait for previous flip scanout BEFORE sampling camera so our matrix timestamp has minimal jitter
@@ -387,8 +482,11 @@ void OverlayWindow::threadMain() {
         PlayerTelemetry tel = m_bridge ? m_bridge->readTelemetry() : PlayerTelemetry{};
         if (m_bridge) {
             m_input.updateFrame(m_state, *m_bridge, tel, m_gameHwnd, m_dpi, dt);
+            std::lock_guard lock(m_bridge->mapMtx);
+            m_state.registeredPins = m_bridge->registeredPins;
         }
 
+        const bool canDraw = m_visible && m_d2dCtx && m_swapChain && !tel.screenFadedOut;
         if (m_visible && m_d2dCtx && m_swapChain) {
             float viewW = static_cast<float>(m_width) * (96.0f / m_dpi);
             float viewH = static_cast<float>(m_height) * (96.0f / m_dpi);
@@ -401,6 +499,10 @@ void OverlayWindow::threadMain() {
             }
         } else {
             Sleep(16);
+        }
+        if (m_bridge && now - lastPinsPublished >= std::chrono::milliseconds(m_state.nativeMap.active ? 100 : 300)) {
+            publishNativePins(m_state, *m_bridge, tel, canDraw);
+            lastPinsPublished = now;
         }
     }
 
@@ -469,6 +571,9 @@ LRESULT OverlayWindow::wndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
             break;
         case WM_KEYDOWN:
             if (m_state.menuOpen && m_bridge) {
+                const bool mapAction = wParam == m_state.cfg.quickCollectKey ||
+                                       wParam == m_state.cfg.quickWaypointKey || wParam == 'H';
+                if (mapAction && (lParam & (1L << 30))) return 0;
                 m_input.onKeyDown(m_state, *m_bridge, m_bridge->readTelemetry(), wParam);
                 return 0;
             }

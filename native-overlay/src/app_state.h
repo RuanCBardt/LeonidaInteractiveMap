@@ -63,7 +63,7 @@ enum ButtonId : int {
 
     // Detail card actions
     BTN_DETAIL_COLLECT = 30,
-    BTN_DETAIL_TELEPORT = 31,
+    BTN_DETAIL_WAYPOINT = 31,
     BTN_DETAIL_UNPIN = 32,
     BTN_DETAIL_ALIGN_PLAYER = 33,
 
@@ -83,6 +83,7 @@ enum ButtonId : int {
     SET_OFFSET_Y_PLUS = 52,
     SET_OFFSET_RESET = 53,
     SET_UI_LANGUAGE = 54,
+    SET_USE_NATIVE_PINS = 55,
 };
 
 struct ProjectedPin {
@@ -91,6 +92,10 @@ struct ProjectedPin {
     float sy = 0.0f;
     bool collected = false;
 };
+
+inline uint64_t pinId(MarkerRef ref) {
+    return (static_cast<uint64_t>(ref.source) << 32) | static_cast<uint32_t>(ref.index);
+}
 
 struct OverlayAppState {
     std::filesystem::path baseDir;
@@ -111,6 +116,7 @@ struct OverlayAppState {
 
     // Projected pins cached each frame for instant hover picking
     std::vector<ProjectedPin> visiblePins;
+    std::unordered_set<uint64_t> registeredPins;
 
     // Control Menu & Interaction State (pure Keyboard & Mouse)
     bool menuOpen = false;
@@ -142,10 +148,19 @@ struct OverlayAppState {
     double toastTimer = 0.0;
     double animTime = 0.0;
 
+    bool markerShown(MarkerRef ref) const {
+        return ref.valid() && (cfg.source == MapSource::Both || cfg.source == ref.source) &&
+               (!cfg.hideCollected || !data.isCollected(ref));
+    }
+
+    MarkerRef actionMarker() const {
+        if (markerShown(hoveredMarker)) return hoveredMarker;
+        return markerShown(pinnedMarker) ? pinnedMarker : MarkerRef{};
+    }
+
     MarkerRef activeDetailMarker() const {
-        if (pinnedMarker.valid()) return pinnedMarker;
-        if (cfg.showDetailOnHover && hoveredMarker.valid()) return hoveredMarker;
-        return {};
+        if (!menuOpen && cfg.showDetailOnHover && markerShown(hoveredMarker)) return hoveredMarker;
+        return markerShown(pinnedMarker) ? pinnedMarker : MarkerRef{};
     }
 
     void markerWorldPos(const Marker& m, double& wx, double& wy) const {
@@ -207,6 +222,7 @@ struct OverlayAppState {
                 SET_OVERLAY_ENABLED,
                 SET_DETAIL_ON_HOVER,
                 SET_HIDE_COLLECTED,
+                SET_USE_NATIVE_PINS,
                 SET_SHOW_BANNER,
                 SET_SHOW_NEARBY_HUD,
                 SET_SYNC_DELAY_PLUS,
